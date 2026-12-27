@@ -44,6 +44,7 @@ export function spawn(type, x, y, z, seed = 221, uniform = false, night = 0, reu
     alert: 0,
     aggro: 0,
     dead: false,
+    pendingPool: false,
     looted: false,
     stun: 0,
     action: null,

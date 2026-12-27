@@ -4,7 +4,36 @@ import { V } from '../combat/queries.js'
 import { sculpt, distantSkull, distantBody, distantLimb } from './sculpt.js'
 import { material } from './surfaces.js'
 // Rig joints remain independent. Visible pieces share geometry and dynamic instance buffers.
+function tornProfile(points) {
+  const g = new T.LatheGeometry(
+    points.map(([x, y]) => new T.Vector2(x, y)),
+    17,
+  )
+  const p = g.attributes.position
+  for (let i = 0; i < p.count; i++) {
+    const a = Math.atan2(p.getX(i), p.getZ(i))
+    const r = 0.955 + Math.sin(5 * a) * 0.033 + Math.cos(3 * a) * 0.012
+    p.setXYZ(i, p.getX(i) * r, p.getY(i) + Math.sin(7 * a) * 0.085, p.getZ(i) * r)
+  }
+  g.computeVertexNormals()
+  return g
+}
 const geometry = {
+  cuff: tornProfile([
+    [0.43, -0.65],
+    [0.5, -0.14],
+    [0.48, 0.38],
+    [0.415, 0.43],
+    [0.39, -0.1],
+  ]),
+  muscleCut: tornProfile([
+    [0, -0.5],
+    [0.44, -0.35],
+    [0.445, 0.15],
+    [0.34, 0.32],
+    [0.18, 0.17],
+    [0, 0.2],
+  ]),
   wet: new T.SphereGeometry(0.5, 9, 6),
   ball: new T.SphereGeometry(0.5, 10, 7),
   box: new T.BoxGeometry(),

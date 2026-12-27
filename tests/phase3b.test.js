@@ -49,19 +49,56 @@ test('one second of high polling at 60, 90, 120, 144, 165 and 240Hz', () => {
     assert.ok(Math.abs(p.yaw + 6.72) < 1e-9 && Math.abs(p.pitch - 0.336) < 1e-9)
   }
 })
+test('wall boards take a second press, carry weight and release on walking away', () => {
+  for (const axis of ['nx', 'nz']) {
+    const board = b.hangBars.find((v) => v.board && v[axis] && v.y - H(v.x, v.z) < 2.15)
+    const x = board.x + board.nx * 0.64,
+      z = board.z + board.nz * 0.64
+    const p = new Controller(b.space, { x, y: H(x, z), z, yaw: Math.atan2(board.nx, board.nz) })
+    run(p, 26, 'Space', 'Space')
+    assert.ok(!p.hang && p.jumped)
+    run(p, 42, '', 'Space')
+    assert.ok(p.hang?.bar.board)
+    const top = p.hang.bar.y
+    run(p, 115, '', 'Space')
+    assert.ok(p.ground && Math.abs(p.y - top) < 0.01)
+    run(p, 125, 'KeyS')
+    assert.ok(p.y < top - 0.5)
+  }
+})
+test('a wall timber can be mounted instead of continuing the chain', () => {
+  const bar = b.hangBars.find((v) => v.building && v.y - v.building.y < 3)
+  const p = grab(bar)
+  run(p, 115, 'KeyW', 'Space')
+  assert.ok(p.ground && Math.abs(p.y - bar.y - 0.084) < 0.01)
+})
+test('flight can search while hovering and returns safely to normal gravity', () => {
+  const p = new Controller(b.space, { x: 0, z: 20, y: H(0, 20) })
+  let presses = 0
+  p.lootFocus = (e) => {
+    if (e) presses++
+  }
+  p.toggleFlight()
+  run(p, 120, 'Space KeyE', 'Space KeyE')
+  assert.ok(p.y > p.spawn.y + 20 && !p.hang && !p.mantle)
+  assert.equal(presses, 1)
+  p.toggleFlight()
+  run(p, 220)
+  assert.ok(p.ground && p.health === 100 && !p.safeLanding)
+})
 test('continuous day, manual twilight and frozen menus', () => {
   resetClock()
   for (const mode of ['pause', 'inventory', 'map', 'death', 'menu']) {
     state.mode = mode
     advanceClock(180)
-    assert.equal(state.gameTimeHours, 16.5)
+    assert.equal(state.gameTimeHours, 11.5)
   }
   state.mode = 'play'
   let count = 0
   for (let i = 0; i < 144000; i++) if (advanceClock(dt)) count++
   assert.equal(count, 1)
   assert.equal(state.day, 2)
-  assert.ok(Math.abs(state.gameTimeHours - 16.5) < 1e-6)
+  assert.ok(Math.abs(state.gameTimeHours - 11.5) < 1e-6)
   for (const h of [18.75, 22.5, 6.25, 11.5, 20, 6]) {
     setHour(h)
     advanceClock(0.7)

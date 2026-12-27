@@ -180,7 +180,7 @@ export function details(b) {
   }
   for (const p of police) {
     b.box('metal', p.x - 13, p.h, p.z + 13, 0.12, 9, 0.12)
-    b.sign('POLİS', p.x - 11.66, p.h + 8.1, p.z + 13, 2.54, 1.38, 0, '#183e69')
+    b.sign('KARAKOL', p.x - 11.66, p.h + 8.1, p.z + 13, 2.54, 1.38, 0, '#183e69')
     for (let s of [-1, 1])
       for (let j = 0; j < 4; j++)
         for (let i = 0; i < 2; i++)

@@ -161,9 +161,19 @@ export const limbRoot = {
 }
 export function impulse(a, zone, vector, power) {
   const key = limbRoot[zone] || { gut: 'lowerSpine', torso: 'chest', sac: 'neck' }[zone]
-  const spring = (a.springs[key] ??= { x: new V(), v: new V() })
   const v = vector.clone().applyAxisAngle(new V(0, 1, 0), -a.yaw)
-  const lower = zone.endsWith('Arm') || zone.endsWith('Leg') ? -1 : 1
-  spring.v.addScaledVector(new V(lower * v.z - v.y * 0.72, v.x * 0.66, -lower * v.x + v.y * 0.44), power)
-  if (zone === 'gut') spring.v.x += 11
+  const limb = zone.endsWith('Arm') || zone.endsWith('Leg')
+  function drive(name, amount, sign) {
+    const spring = (a.springs[name] ??= { x: new V(), v: new V() })
+    spring.v.x += (sign * v.z - v.y * 0.32) * amount
+    spring.v.z -= sign * v.x * amount
+    spring.v.y += (v.x * 0.37 + (zone.startsWith('left') ? -1 : 1) * v.z * 0.19) * amount
+  }
+  drive(key, Math.min(16, power * (limb ? 1.36 : 1)), limb ? -1 : 1)
+  if (limb) {
+    const side = zone.startsWith('left') ? 'left' : 'right'
+    drive(side + (zone.endsWith('Arm') ? 'Forearm' : 'Shin'), Math.min(7, power * 0.52), -1)
+  } else if (zone === 'gut' || zone === 'torso') {
+    drive(zone === 'gut' ? 'chest' : 'lowerSpine', Math.min(6, power * 0.44), 1)
+  }
 }

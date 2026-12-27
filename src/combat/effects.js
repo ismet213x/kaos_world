@@ -21,6 +21,13 @@ function settle(piece, space) {
   // Settle against the lowest rendered part, including bent elbows and boots.
   let shift = -Infinity
   root.traverseVisible((o) => {
+    if (o.isMesh) {
+      const positions = o.geometry.attributes.position
+      const floor = floorAt(space, p.x, p.y + 0.15, p.z)
+      for (let i = 0; i < positions.count; i++)
+        shift = Math.max(shift, floor - tmp.fromBufferAttribute(positions, i).applyMatrix4(o.matrixWorld).y)
+      return
+    }
     if (!o.shape) return
     const m = o.matrixWorld.elements
     const floor = floorAt(space, m[12], p.y + 0.15, m[14])
@@ -64,7 +71,15 @@ export class Effects {
     this.space = space
     this.player = player
   }
+  discard(i) {
+    const [piece] = this.pieces.splice(i, 1)
+    piece.root.removeFromParent()
+    piece.root.traverse((o) => {
+      if (o.isMesh) o.geometry.dispose()
+    })
+  }
   clear() {
+    while (this.pieces.length) this.discard(this.pieces.length - 1)
     this.pieces.length = this.particles.length = this.marks.length = this.jets.length = 0
   }
   trim(list, n) {
@@ -74,7 +89,7 @@ export class Effects {
   fly(node, velocity, radius = 0.1, life = 42, kind = 'piece') {
     if (this.pieces.length >= 50) {
       const i = this.pieces.findIndex((a) => a.kind !== 'piece')
-      this.pieces.splice(i < 0 ? 0 : i, 1)
+      this.discard(i < 0 ? 0 : i)
     }
     node.updateWorldMatrix(true, true)
     const root = joint(null)
@@ -140,7 +155,7 @@ export class Effects {
   }
   stain(p, size = 0.47, color = 0x511819) {
     this.trim(this.marks, 108)
-    const y = floorAt(this.space, p.x, p.y + 0.12, p.z)
+    const y = floorAt(this.space, p.x, p.y + 0.12, p.z, 0.01)
     const root = joint(null, p.x, y + 0.012, p.z)
     const spot = part(root, 'spot', color, 0, 0, 0, size, size * 0.66, 1)
     spot.rotation.set(-Math.PI / 2, 0, rng() * 6)
@@ -240,7 +255,7 @@ export class Effects {
         if (a.kind === 'brass' && Math.abs(v.y) > 2) emit('sound', 'ping')
         if (a.kind === 'piece' && !a.bounced) {
           a.bounced = true
-          this.stain(p, 0.89, 0x721d1b)
+          this.stain(p, 0.28, 0x721d1b)
           this.puff(p, 0x651e1c, 9, up, 0.017, 0.26)
           emit('sound', 'splat')
         }
@@ -269,10 +284,14 @@ export class Effects {
       }
     }
     for (let i = this.pieces.length - 1; i >= 0; i--)
-      if (this.pieces[i].age >= this.pieces[i].life) this.pieces.splice(i, 1)
+      if (this.pieces[i].age >= this.pieces[i].life) this.discard(i)
   }
   draw(batch) {
-    for (const a of this.pieces) batch.submit(a.root, false, false, 0.92)
+    for (const a of this.pieces) {
+      if (a.kind === 'piece' && !a.root.parent && a.node.children.some((o) => o.isMesh))
+        batch.scene.add(a.root)
+      batch.submit(a.root, false, false, 0.92)
+    }
     for (const a of this.marks) batch.submit(a.root, false, false, 1)
     for (const a of this.particles)
       batch.submit(a.root, false, false, a.mesh?.shape === 'vapor' ? 0.61 : a.mesh ? 0.25 : 0)

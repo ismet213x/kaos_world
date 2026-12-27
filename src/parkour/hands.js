@@ -1,3 +1,4 @@
+import { timberTop } from './hang.js'
 import { Vector3, Quaternion, Matrix4 } from 'three'
 import { clamp, mix, smooth } from '../core/config.js'
 const axis = new Vector3(),
@@ -20,10 +21,12 @@ function pin(h, s, t, out) {
   )
   const lift = Math.max(0, Math.sin(h.step) * s) * h.shimmy
   const tremor = h.age > 16 ? Math.min(1, (h.age - 16) * 0.4) : 0
+  const lip = b.board ? (b.lip ?? 0.04) - 0.012 : 0.055
+  const y = b.board ? timberTop(b, offset) : b.y + 0.068 + (b.deflection || 0)
   out.set(
-    b.x + b.ax * offset + b.nx * h.side * 0.055,
-    b.y + 0.068 + lift * 0.071 + 0.002 * Math.sin(t * 43 + s) * tremor,
-    b.z + b.az * offset + b.nz * h.side * 0.055,
+    b.x + b.ax * offset + b.nx * h.side * lip,
+    y + lift * 0.071 + 0.002 * Math.sin(t * 43 + s) * tremor,
+    b.z + b.az * offset + b.nz * h.side * lip,
   )
   return lift
 }
@@ -52,7 +55,7 @@ export function hangPose(a, p, c, camera, view) {
       open = Math.sin(f * Math.PI)
       hand.position.addScaledVector(normal.set(b.nx, 0, b.nz), 0.12 * open)
     }
-    if (p.mantle) {
+    if (p.mantle && !p.mantle.dest.timber) {
       const f = p.mantle.t / p.mantle.time
       const dest = p.mantle.dest
       const u = smooth((f - (s > 0 ? 0.018 : 0.093)) / 0.29)
@@ -70,13 +73,14 @@ export function hangPose(a, p, c, camera, view) {
     hand.position.x *= scale
     hand.position.y *= scale
     const f = h.previous ? 1 : smooth(h.time / 0.19)
-    hand.position.y -= 0.48 * (1 - f) + 0.022 * coil
+    hand.position.y -= 0.48 * (1 - f)
     hand.position.z = mix(-0.27, hand.position.z, f)
     if (hand.position.z > -0.105 || hand.position.y < -0.85 || Math.abs(hand.position.x) > 1.1)
       a.hand.visible = a.fore.visible = false
     normal.set(b.nx, 0, b.nz).multiplyScalar(h.side * s)
     axis.set(b.ax, 0, b.az).multiplyScalar(-s * h.side)
     hand.quaternion.setFromRotationMatrix(matrix.makeBasis(normal, axis, down)).premultiply(inverse)
+    if (b.rise) hand.rotateX(Math.atan(b.rise) * s)
     hand.rotateY(s * (open * 0.38 + coil * 0.14))
     open = Math.max(open, 1 - f)
   }

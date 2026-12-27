@@ -5,6 +5,7 @@ import { getTerrainHeight } from '../world/terrain.js'
 const reach = 1.65,
   drop = 1.96,
   standOff = 0.54
+export const timberTop = (b, offset) => b.y + (b.board ? offset * (b.rise || 0) : 0.084)
 const limit = (b) => b.width * 0.5 - 0.43
 const dot = (p, b) => p.fx * b.nx + p.fz * b.nz
 function clearPath(p, x, y, z) {
@@ -18,7 +19,8 @@ function clearPath(p, x, y, z) {
 function gripPoint(p, b, offset, side) {
   const x = b.x + b.ax * offset + b.nx * side * standOff,
     z = b.z + b.az * offset + b.nz * side * standOff,
-    y = b.y - drop
+    y = b.board ? Math.max(getTerrainHeight(x, z) + 0.055, timberTop(b, offset) - 1.81) : b.y - drop
+  if (b.board && timberTop(b, offset) - y < 1.3) return null
   if (y < getTerrainHeight(x, z) || !clearPath(p, x, y, z)) return null
   return { x, y, z, bar: b, offset, side }
 }
@@ -27,11 +29,12 @@ export function inReach(p) {
     best = Infinity
   p.space.barsNear(p.x, p.z, 3.25, (b) => {
     const h = b.y - p.y
-    if (h < 1.14 || h > 2.62 || p.leap?.from === b) return
+    if (h < (b.board ? 0.15 : 1.14) || h > 2.62 || p.leap?.from === b) return
     const dx = p.x - b.x,
       dz = p.z - b.z,
       face = dot(p, b)
     const depth = dx * b.nx + dz * b.nz
+    if (b.board && (depth < 0.15 || face > -0.45)) return
     if (!b.open && (depth < -0.61 || face > 0.32)) return
     const offset = clamp(b.ax * dx + b.az * dz, -limit(b), limit(b))
     const X = b.ax * offset - dx,
@@ -83,9 +86,21 @@ export function release(p) {
   }
   p.leap = null
 }
-function upper(p, h) {
+// Narrow boards support the toes, leaving the capsule outside the wall.
+function mountTimber(p, h) {
+  const b = h.bar,
+    inset = b.board ? 0.305 : 0
+  const x = b.x + b.ax * h.offset + b.nx * inset
+  const z = b.z + b.az * h.offset + b.nz * inset
+  const y = timberTop(b, h.offset)
+  if (!clearPath(p, p.x, y, p.z)) return
+  for (let i = 1; i <= 10; i++) if (!p.clear(mix(p.x, x, i / 10), y, mix(p.z, z, i / 10), 1.78)) return
+  return { roof: true, timber: true, x, y, z }
+}
+function upper(p, h, stand) {
   const b = h.bar
   if (b.open ? p.pitch < 0.58 : dot(p, b) > 0.28) return
+  if (b.board || (stand && b.building)) return mountTimber(p, h)
   let next = b.chainHint
   if (!next)
     p.space.barsNear(b.x, b.z, 1.24, (v) => {
@@ -160,13 +175,14 @@ export function hanging(p, dt, input, jump, dropKey) {
   if (action) {
     action.time += dt
     const coil = clamp(action.time / 0.098)
-    p.y = h.y - 0.098 * Math.sin(coil * Math.PI * 0.5)
+    p.y = Math.max(getTerrainHeight(p.x, p.z), h.y - 0.098 * Math.sin(coil * Math.PI * 0.5))
     if (coil >= 1) {
       const next = action.dest
       h.previous = null
       if (!next) launch(p, h)
       else if (next.roof) {
         p.hang = null
+        if (next.timber) p.releaseForward = true
         p.hoist(next, 0.64)
         p.mantle.bar = h
       } else catchBar(p, next, h)
@@ -178,7 +194,18 @@ export function hanging(p, dt, input, jump, dropKey) {
   if (u >= 1) {
     const offset = clamp(h.offset + moving * dt * 1.65 * (dot(p, b) > 0 ? -1 : 1), -limit(b), limit(b))
     const delta = offset - h.offset
-    if (delta && p.clear(h.x + b.ax * delta, h.y, h.z + b.az * delta)) {
+    const nextY = b.board
+      ? Math.max(
+          getTerrainHeight(h.x + b.ax * delta, h.z + b.az * delta) + 0.055,
+          timberTop(b, offset) - 1.81,
+        )
+      : h.y
+    if (
+      delta &&
+      (!b.board || timberTop(b, offset) - nextY >= 1.3) &&
+      p.clear(h.x + b.ax * delta, nextY, h.z + b.az * delta)
+    ) {
+      h.y = nextY
       h.x += b.ax * delta
       h.z += b.az * delta
       h.offset = offset
@@ -197,16 +224,20 @@ export function hanging(p, dt, input, jump, dropKey) {
     p.x = X
     p.y = Y
     p.z = Z
+  } else if (u >= 1 && b.board) {
+    release(p)
+    return
   }
-  const climb = b.open ? p.pitch >= 0.58 && !!b.chainHint : dot(p, b) <= 0.28 && !!b.chainHint
+  const climb = b.open ? p.pitch >= 0.58 && !!b.chainHint : dot(p, b) <= 0.28 && (b.board || !!b.chainHint)
   p.prompt =
     (h.age > 16 || p.stamina < 30 ? 'Kollar yoruluyor  ·  ' : '') +
-    (climb ? '[SPACE] Üste Tırman' : '[SPACE] Fırla') +
+    (climb ? '[SPACE] Üste Tırman' + (b.building ? ' · [W+SPACE] Tahtaya Çık' : '') : '[SPACE] Fırla') +
     '  ·  [A/D] Kay  ·  [S/C] Bırak'
   if (jump) h.press = 0.145
   if (h.press > 0) h.press -= dt
   if (h.press > 0 && u >= 1) {
-    const dest = upper(p, h)
+    const dest = upper(p, h, input.down('KeyW'))
+    if (!dest && climb && b.board) return
     h.action = { time: 0, dest }
     p.stamina = Math.max(0, p.stamina - (dest ? 4 : 6))
     emit('sound', 'heave')

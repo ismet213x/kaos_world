@@ -83,13 +83,12 @@ export function punchTick(c, dt) {
   a.drive = (1 - (1 - arc) ** 3) * (1 - smooth(ret)) * (1 + 0.045 * Math.sin(ret * 9))
   const hook = a.combo >= 2,
     side = a.combo % 2 ? 1 : -1
-  if (!a.hit && arc >= (hook ? 0.48 : 0.75) && ret < 0.05) {
+  if (!a.hit && arc >= (hook ? 0.48 : 0.75) && ret < 0.12) {
     const origin = c.origin(),
       dir = c.direction()
     const right = new V(Math.cos(c.p.yaw), 0, -Math.sin(c.p.yaw))
-    if (hook) dir.addScaledVector(right, side * (0.74 - arc) * 0.82).normalize()
     const wall = trace(c.space, origin, dir, w.reach)
-    const h = c.ai.closest(origin, dir, wall.distance, false, 0.125)
+    const h = c.ai.closest(origin, dir, wall.distance, false, 0, null, true)
     if (h) {
       a.hit = true
       c.confirmHit(h, w, dir.addScaledVector(right, -side * (hook ? 0.92 : 0.15)).normalize())

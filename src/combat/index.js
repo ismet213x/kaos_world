@@ -204,7 +204,7 @@ export class Combat {
     const origin = this.origin(),
       dir = this.direction(),
       wall = trace(this.space, origin, dir, w.reach)
-    const h = this.ai.closest(origin, dir, wall.distance)
+    const h = this.ai.closest(origin, dir, wall.distance, false, 0, null, true)
     if (h) this.confirmHit(h, w, dir)
     else if (wall.material) this.fx.puff(wall.point, 0xffc35a, 9, dir.clone().negate(), 0.024, 0.31)
     const q =
@@ -240,7 +240,6 @@ export class Combat {
       combo: this.combo,
       tilt: (Math.random() - 0.5) * 0.089,
       hits: new Set(),
-      last: null,
     }
     this.combo = (this.combo + 1) % 4
     emit('sound', w.id)
@@ -259,32 +258,26 @@ export class Combat {
       this.p.stamina = Math.max(0, this.p.stamina - 6)
     }
     a.t += dt
-    const { active, direction, f } = swing(a)
-    if (active) {
-      const q = new T.Quaternion().setFromEuler(new T.Euler(this.p.pitch, this.p.yaw, 0, 'YXZ'))
-      const dir = direction.applyQuaternion(q)
-      const origin = this.origin()
-      const prev = a.last || dir
-      const impact = dir.clone().sub(prev).multiplyScalar(8).addScaledVector(dir, 0.35).normalize()
-      const samples = Math.max(1, Math.ceil((prev.angleTo(dir) * w.reach) / 0.07))
-      for (let i = 1; i <= samples; i++) {
-        const ray = prev
-          .clone()
-          .lerp(dir, i / samples)
-          .normalize()
-        const limit = trace(this.space, origin, ray, w.reach).distance
-        const h =
-          this.ai.closest(origin, ray, limit, false, 0.105, a.hits) ||
-          (state.gore && this.ai.closest(origin, ray, limit, true, 0.072, a.hits))
-        if (h) {
-          a.hits.add(h.actor)
-          this.confirmHit(h, w, impact)
-        }
+    const { active, f } = swing(a)
+    if (active && !a.hits.size) {
+      const origin = this.origin(),
+        ray = this.direction()
+      const limit = trace(this.space, origin, ray, w.reach).distance
+      const h =
+        this.ai.closest(origin, ray, limit, false, 0, a.hits, true) ||
+        (state.gore && this.ai.closest(origin, ray, limit, true, 0, a.hits, true))
+      if (h) {
+        a.hits.add(h.actor)
+        this.confirmHit(h, w, ray)
       }
-      a.last = dir
-      if (f > 0.43 && f < 0.61 && ((a.combo === 1 && w.id === 'mace') || (a.combo === 0 && w.id === 'pick')))
-        this.shake = 0.14
     }
+    if (
+      active &&
+      f > 0.43 &&
+      f < 0.61 &&
+      ((a.combo === 1 && w.id === 'mace') || (a.combo === 0 && w.id === 'pick'))
+    )
+      this.shake = 0.14
     if (a.t >= a.duration) this.attack = null
   }
   loot(dt) {

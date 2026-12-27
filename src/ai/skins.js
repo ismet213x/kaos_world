@@ -1,3 +1,4 @@
+import { closeSockets, remaining, missingMask, freezeSection } from './sections.js'
 import * as T from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { clamp, smooth } from '../core/config.js'
@@ -349,7 +350,25 @@ function acquire(s) {
   for (const b of bones) b.matrixWorldAutoUpdate = false
   return { root, parts, bones, source: s }
 }
-const collapse = new M().makeScale(0.001, 0.001, 0.001)
+function variantIndex(a) {
+  return a.police ? 4 : Math.abs(a.seed % 4)
+}
+export function detachSkin(a, zone, node, parent, distal) {
+  const r = a.rig,
+    s = skins[r.model] ?? skins.human ?? skins.civilian
+  if (!s) return
+  const local = node.matrixWorld.clone().invert()
+  let diameter = 0
+  const variant = variantIndex(a)
+  for (const mesh of s.template.children) {
+    if (!mesh.isSkinnedMesh) continue
+    for (const b of mesh.skeleton.bones) b.matrixWorld.copy(r.bones[b.name].matrixWorld)
+    const width = freezeSection(mesh, s.variants.get(mesh.material)[variant], zone, local, parent, distal)
+    diameter = Math.max(diameter, width || 0)
+  }
+  return diameter
+}
+
 export class SkinPool {
   constructor(scene) {
     this.scene = scene
@@ -386,21 +405,28 @@ export class SkinPool {
       v = s.pool.pop() ?? acquire(s)
       this.used.set(r, v)
       this.scene.add(v.root)
-      const variant = a.police ? 4 : Math.abs(a.seed % 4)
+      v.mask = -1
+      const variant = variantIndex(a)
       let j = 0
       for (const o of s.template.children)
         if (o.isSkinnedMesh) v.parts[j++].material = s.variants.get(o.material)[variant]
     }
     v.frame = this.frame
     for (const o of v.parts) o.castShadow = d < 10 && !a.dead && r.model !== 'civilian'
-    for (let i = 0; i < keys.length; i++) {
-      const m = v.bones[i].matrixWorld,
-        ref = r.bones[keys[i]]
-      let parent = ref
-      while (parent.visible && parent !== r.root) parent = parent.parent
-      if (parent.visible) m.copy(ref.matrixWorld)
-      else m.copy(parent.matrixWorld).multiply(collapse)
+    const mask = missingMask(a.missing, r.distal)
+    if (mask !== v.mask) {
+      v.mask = mask
+      closeSockets(v, mask)
+      let i = 0
+      for (const src of s.template.children) {
+        if (!src.isSkinnedMesh) continue
+        const mesh = v.parts[i++]
+        mesh.geometry = remaining(src.geometry, mask)
+        mesh.visible = mesh.geometry.index.count > 0
+      }
     }
+    for (let i = 0; i < keys.length; i++) v.bones[i].matrixWorld.copy(r.bones[keys[i]].matrixWorld)
+    return v
   }
   finish() {
     for (const [r, v] of this.used)

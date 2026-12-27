@@ -9,6 +9,7 @@ export function inspectSkins(pool) {
       longest = 0
     const edges = []
     for (const mesh of v.parts) {
+      if (!mesh.visible) continue
       const { position: p } = mesh.geometry.attributes,
         idx = mesh.geometry.index
       const pts = Array.from({ length: p.count }, (_, i) => mesh.getVertexPosition(i, o.clone()).sub(o))

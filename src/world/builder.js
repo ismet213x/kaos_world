@@ -1,3 +1,4 @@
+import { state } from '../core/state.js'
 import * as T from 'three'
 import { materials, meshes } from '../core/assets.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -264,6 +265,8 @@ export class Builder {
             id === 'barrier' ? 69 : id === 'fire' ? 50 : VIEW_DISTANCE,
           )
         }
+        mesh.userData.outerRange =
+          range >= VIEW_DISTANCE && !meshes[id] ? Math.min(range, 200) - VIEW_DISTANCE : 0
         this.levels.push([
           mesh,
           center.x,
@@ -283,6 +286,7 @@ export class Builder {
     for (const bar of this.activeBars) {
       const t = (bar.flex += dt)
       const dy = t >= 0.34 ? 0 : -0.029 * Math.exp(-12 * t) * Math.sin(t * 48)
+      bar.deflection = dy
       for (const { attribute, index, y } of bar.segments) {
         attribute.array[index] = y + dy
         attribute.needsUpdate = true
@@ -291,13 +295,15 @@ export class Builder {
     }
   }
   cull(x, z) {
-    if ((x - this.lastX) ** 2 + (z - this.lastZ) ** 2 < 0.36) return
+    if (this.quality === state.quality && (x - this.lastX) ** 2 + (z - this.lastZ) ** 2 < 0.36) return
+    this.quality = state.quality
     this.lastX = x
     this.lastZ = z
     this.lod?.(x, z)
     for (const [o, a, b, r, min = 0] of this.levels) {
       const d = (a - x) ** 2 + (b - z) ** 2
-      o.visible = !o.userData.disabled && d < r * r && d >= min * min
+      const range = r + (state.quality === 'high' ? o.userData.outerRange || 0 : 0)
+      o.visible = !o.userData.disabled && d < range * range && d >= min * min
       const src = o.userData.detailMatrices
       if (!o.visible || !src) continue
       const radius = o.userData.detailRange,

@@ -1,4 +1,4 @@
-import { catchBar, inReach, hanging } from '../parkour/hang.js'
+import { catchBar, inReach, hanging, timberTop } from '../parkour/hang.js'
 import { clamp, mix, towns } from '../core/config.js'
 import { emit } from '../core/state.js'
 import { getTerrainHeight as terrain, groundType } from '../world/terrain.js'
@@ -105,6 +105,18 @@ export class Controller {
         mat = b.material
       }
     }
+    // One-way footholds never obstruct jumps or shimmying below the timber.
+    this.space.barsNear(x, z, 2, (b) => {
+      if (!b.board && !b.building) return
+      const offset = (x - b.x) * b.ax + (z - b.z) * b.az
+      const top = timberTop(b, offset)
+      if (top > cap + 0.001 || top <= y) return
+      const depth = (x - b.x) * b.nx + (z - b.z) * b.nz
+      if (b.board ? depth < 0.13 || depth > 0.35 : Math.abs(depth) > 0.26) return
+      if (Math.abs(offset) > b.width / 2) return
+      y = top
+      mat = 'wood'
+    })
     this.surface = mat
     return y
   }
@@ -338,13 +350,14 @@ export class Controller {
       const forward = Number(w) - Number(s)
       const side = Number(key('KeyD')) - Number(key('KeyA'))
       const down = key('ShiftLeft') || key('ShiftRight') || key('ControlLeft') || key('ControlRight')
-      const speed = 12 / Math.max(1, Math.hypot(forward, side))
+      const speed = 27 / Math.max(1, Math.hypot(forward, side))
       this.vx = (this.fx * forward - this.fz * side) * speed
       this.vz = (this.fz * forward + this.fx * side) * speed
-      this.vy = (Number(key('Space')) - Number(down)) * 12
+      this.vy = (Number(key('Space')) - Number(down)) * 23
       this.x = clamp(this.x + this.vx * dt, -749.5, 749.5)
       this.z = clamp(this.z + this.vz * dt, -749.5, 749.5)
       this.y = Math.max(terrain(this.x, this.z), this.y + this.vy * dt)
+      this.lootFocus?.(e)
       return
     }
     if (this.hang) {

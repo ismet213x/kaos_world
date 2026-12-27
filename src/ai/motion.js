@@ -525,8 +525,8 @@ export function pose(a, dt, night = 0, player, space) {
       armCycle = s * sway,
       bad = s === m.bad
     stride(a, l, m, length / a.rig.size, sprint, spit ? 0.061 + focus * 0.041 : 0)
-    if (a.missing[l.arm]) l.upper.visible = false
-    if (a.missing[l.leg]) l.thigh.visible = false
+    if (a.missing[l.arm] && l.fore.visible) l.upper.visible = false
+    if (a.missing[l.leg] && l.shin.visible) l.thigh.visible = false
     if (spit) {
       const shift = Math.max(0, -s * shuffle)
       l.thigh.rotation.z += s * shift * 0.105 - hip.rotation.z * 0.32
@@ -566,10 +566,10 @@ export function pose(a, dt, night = 0, player, space) {
     const kick = pulse(1 - m.flinch, 0, 0.18, 1) * m.power * (a.crawler ? 0.24 : 1)
     hip.position.y -= kick * (a.knock ? 0.108 : 0.052)
     hip.position.z += m.impactZ * kick * 0.083
-    b.chest.rotation.x -= kick * 0.19
+    b.chest.rotation.x += m.impactZ * kick * 0.19
     b.lowerSpine.rotation.z += m.impactX * kick * 0.09
     b.chest.rotation.z -= m.impactX * kick * 0.14
-    b.head.rotation.x -= kick * 0.11
+    b.head.rotation.x += m.impactZ * kick * 0.11
     for (const l of sides) {
       l.upper.rotation.z += l.s * (l.s === m.bad ? 0.28 : 0.18) * kick
       if (!a.crawler && !a.vy)
@@ -586,6 +586,7 @@ export function pose(a, dt, night = 0, player, space) {
   }
   if (!dead && !a.crawler) travelPose(a)
   const down = dead ? collapse(a, m, t) : 0
+  m.settled = down >= 1
   for (const zone in a.wounds) {
     if (a.missing[zone] || a.limbIntegrity[zone] >= a.integrityBase[zone] * 0.3 || dead) continue
     const bone = b[woundBones[zone]]

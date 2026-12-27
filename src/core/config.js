@@ -38,7 +38,7 @@ export const smooth = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x))
 
 // [hour, elapsed seconds]. A shorter night keeps the long daylight traversals playable.
 export const cycle = {
-  start: 16.5,
+  start: 11.5,
   transition: 1.35,
   keys: [
     [0, 0],

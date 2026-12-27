@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { VIEW_DISTANCE } from './config.js'
+import { state } from './state.js'
 // Use sustained frame cost, not individual spikes. DOM overlays stay at native resolution.
 export function frameBudget(apply) {
   let frames = 0,
@@ -40,16 +41,28 @@ export function createRenderer() {
     camera = new T.PerspectiveCamera(74, 1, 0.045, VIEW_DISTANCE)
   camera.rotation.order = 'YXZ'
   scene.add(camera)
-  let scale = 1
-  const adapt = frameBudget((value) => {
+  let scale = 1,
+    quality = 'medium'
+  const ratio = () =>
+    Math.min(2, devicePixelRatio * (quality === 'high' ? 1.22 : 1)) * (quality === 'low' ? 0.7 : 1) * scale
+  const budget = frameBudget((value) => {
     scale = value
-    renderer.setPixelRatio(Math.min(2, devicePixelRatio) * scale)
+    renderer.setPixelRatio(ratio())
   })
   const resize = () => {
-    renderer.setPixelRatio(Math.min(2, devicePixelRatio) * scale)
+    renderer.setPixelRatio(ratio())
     renderer.setSize(innerWidth, innerHeight)
     camera.aspect = innerWidth / innerHeight
     camera.updateProjectionMatrix()
+  }
+  function adapt(dt, playing) {
+    if (quality !== state.quality) {
+      quality = state.quality
+      camera.far = quality === 'low' ? 105 : quality === 'high' ? 200 : VIEW_DISTANCE
+      renderer.domElement.style.filter = quality === 'low' ? 'saturate(0.74)' : ''
+      resize()
+    }
+    budget(dt, playing)
   }
   window.addEventListener('resize', resize)
   resize()

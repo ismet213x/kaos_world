@@ -2,7 +2,7 @@ import * as T from 'three'
 import { windowLight } from './sunbeams.js'
 import { skies, materials } from '../core/assets.js'
 import { state } from '../core/state.js'
-import { mix, random, smooth } from '../core/config.js'
+import { mix, random, smooth, VIEW_DISTANCE } from '../core/config.js'
 const V = T.Vector3
 function skyMaterial() {
   const fallback = new T.DataTexture(new Uint8Array([80, 100, 130, 255]), 1, 1)
@@ -160,10 +160,31 @@ export function weather({ renderer, camera, scene }, b) {
   function shade(a, gold, dark, w, n) {
     return color.set(a).lerp(tmp.set(gold), w).lerp(tmp.set(dark), n)
   }
+  const originalFiltering = new WeakMap()
   let nextShadow = -1,
     previousHour = -1
   renderer.shadowMap.autoUpdate = false
   return (dt, p) => {
+    const high = state.quality === 'high',
+      low = state.quality === 'low'
+    const size = high ? 3072 : low ? 1024 : 2048
+    if (size !== sun.shadow.mapSize.x) {
+      sun.shadow.map?.dispose()
+      sun.shadow.map = null
+      sun.shadow.mapSize.set(size, size)
+      renderer.shadowMap.needsUpdate = true
+      const filtering = Math.min(renderer.capabilities.getMaxAnisotropy(), high ? 8 : low ? 2 : 4)
+      for (const mat of Object.values(materials)) {
+        for (const map of [mat.map, mat.normalMap, mat.roughnessMap]) {
+          if (map?.wrapS !== T.RepeatWrapping) continue
+          if (!originalFiltering.has(map)) originalFiltering.set(map, map.anisotropy)
+          const value = high || low ? filtering : originalFiltering.get(map)
+          if (map.anisotropy === value) continue
+          map.anisotropy = value
+          map.needsUpdate = true
+        }
+      }
+    }
     const h = state.gameTimeHours,
       t = state.elapsed
     const n = 1 - smooth((h - 5.25) / 1.48) + smooth((h - 18.85) / 1.68)
@@ -183,7 +204,7 @@ export function weather({ renderer, camera, scene }, b) {
     // Stabilize the projection in light space. Looking around never moves the shadow camera.
     horizontal.crossVectors(up, direction).normalize()
     vertical.crossVectors(direction, horizontal)
-    const snap = 92 / 2048
+    const snap = 92 / size
     anchor.copy(camera.position)
     for (const axis of axes) {
       const a = axis.dot(anchor)
@@ -203,12 +224,13 @@ export function weather({ renderer, camera, scene }, b) {
     }
     sun.intensity = mix(3.55 - 0.61 * warm, 1.18, n) * (1 - 0.74 * Math.sin(Math.PI * n))
     sun.color.copy(shade(0xffedd4, dawn > 0.5 ? 0xffd9b0 : 0xffaa58, 0x8dbbff, warm, n))
-    ambient.intensity = mix(2 - 0.22 * warm, 0.83, n)
+    ambient.intensity = mix(2 - 0.22 * warm, 0.83, n) * (high ? 1.035 : 1)
     ambient.color.copy(shade(0xd8e6ff, 0xffe4ec, 0x709de4, warm, n))
     ambient.groundColor.copy(shade(0xc6bba8, 0xc89a86, 0x435776, warm, n))
     renderer.toneMappingExposure = mix(1.05 + 0.06 * warm, 0.78, n)
     scene.fog.color.copy(shade(0xb3bec5, dawn > 0.5 ? 0xeab9a3 : 0xe59764, 0x273956, warm, n))
-    scene.fog.density = mix(0.016 + 0.001 * warm + 0.001 * warm * dawn, 0.0195, n)
+    scene.fog.density =
+      mix(0.016 + 0.001 * warm + 0.001 * warm * dawn, 0.0195, n) * (VIEW_DISTANCE / camera.far)
     u.haze.value.copy(scene.fog.color).convertLinearToSRGB()
 
     scene.environment = env[n > 0.5 ? 1 : 0] || env[0] || env[1] || null

@@ -83,6 +83,27 @@ test('unarmed start and hidden weapon discovery through search', () => {
   assert.equal(bag.count('machete'), 1, c.prompt + ' ' + loot.focus?.containerType)
   assert.equal(c.slot, 0)
 })
+test('flight keeps E searches usable and cancels pursuit and damage', () => {
+  reset()
+  const crate = loot.containers.find((a) => a.containerType === 'crate' && a.roomType === 'street' && a.x < 0)
+  crate.items = [item('machete')]
+  look(crate, floorAt(world.space, crate.x, crate.y - 0.1, crate.z + 1.75) + 0.12)
+  const a = spawn('runner', p.x, p.y, p.z + 1)
+  a.aggro = 5
+  a.action = { name: 'double' }
+  c.ai.live.push(a)
+  p.toggleFlight()
+  c.ai.forgetPlayer()
+  c.ai.noise()
+  run(1.15, 'KeyE')
+  assert.equal(bag.count('machete'), 1)
+  assert.ok(!a.action && !a.aggro && !a.sight && p.health === 100)
+  p.toggleFlight()
+  c.ai.hurt(15)
+  assert.ok(p.health < 100 && c.ai.shake > 0)
+  run(0.35)
+  assert.ok(a.aggro)
+})
 test('all station office drawers, silent unlock and rack retrieval', () => {
   for (const station of police) {
     reset()

@@ -132,13 +132,16 @@ async function init() {
             : mix(eyeHeight, point, 1 - Math.exp(-dt * 20))
         camera.position.set(mix(prev.x, p.x, alpha), eyeHeight, mix(prev.z, p.z, alpha))
         const roll = Math.sin((Math.PI * p.rolling) / 0.49)
-        const shake = (combat.shake + combat.ai.shake) * 0.066
+        const shake = combat.shake * 0.066
+        const impact = combat.ai.shake ** 2
+        const jitter = combat.ai.shake * 68
+        camera.position.y += impact * 0.48 * Math.sin(jitter)
         const punch = combat.attack?.punch ? combat.attack : null
         const kick = punch ? punch.drive * (punch.combo % 2 ? 1 : -1) : 0
         const dip = combat.search ? 0.032 * Math.sin((Math.PI * combat.search) / 1.2) : 0
         // Keep impact feedback around the sight line so it cannot steer the mouse.
         camera.rotation.set(
-          p.pitch -
+          p.pitch + impact * 0.32 * Math.cos(jitter) -
             (p.mantle?.bar?.action ? 0.127 * Math.sin((Math.PI * p.mantle.t) / p.mantle.time) : 0) -
             roll * 0.44 +
             combat.recoil * 0.028 -
@@ -149,7 +152,7 @@ async function init() {
             roll * 0.31 -
             p.slide * 0.115 +
             jump * 0.019 +
-            shake * Math.sin(combat.time * 51),
+            shake * Math.sin(combat.time * 51) + impact * 0.62 * Math.sin(jitter * 0.73),
           'YXZ',
         )
         const baseFov =

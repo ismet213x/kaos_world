@@ -54,7 +54,7 @@ try {
   await page.waitForSelector('#digital:visible')
   const badge = await page.locator('#clock').boundingBox()
   assert.ok(badge.x > 1000 && badge.y < 80 && badge.height < 98)
-  assert.match(await page.locator('#digital').textContent(), /^16:3\d$/)
+  assert.match(await page.locator('#digital').textContent(), /^11:3\d$/)
   await page.waitForFunction(() => document.querySelector('#weapon').textContent === 'Yumruklar')
   await page.waitForTimeout(650)
   await shot('start')
@@ -162,6 +162,14 @@ try {
   await shot('night')
   await page.evaluate(() => document.exitPointerLock())
   await mode('pause')
+  assert.equal(await page.inputValue('#quality'), 'medium')
+  for (const id of ['#debugHealth', '#debugFlight']) {
+    await page.click(id)
+    assert.match(await page.textContent(id), /AÇIK/)
+    if (id === '#debugHealth') assert.equal(await page.textContent('#life'), '1000')
+    await page.click(id)
+    assert.match(await page.textContent(id), /KAPALI/)
+  }
   await page.click('#cycle')
   await page.click('#continue')
   await mode('play')

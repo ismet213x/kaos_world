@@ -6,6 +6,7 @@ export function emit(type, detail) {
 export const state = {
   mode: 'menu',
   gore: true,
+  quality: 'medium',
   sensitivity: 1,
   volume: 0.52,
   night: 0,
@@ -24,7 +25,7 @@ function convert(value, index) {
   return 0
 }
 export function resetClock() {
-  Object.assign(state, { elapsed: 0, day: 1, gameTimeHours: cycle.start, night: 0, transition: null })
+  Object.assign(state, { quality: 'medium', elapsed: 0, day: 1, gameTimeHours: cycle.start, night: 0, transition: null })
 }
 export function setHour(hour) {
   const from = state.gameTimeHours

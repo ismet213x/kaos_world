@@ -102,7 +102,21 @@ function house(b, p, x, z, floors, industrial = false, camp = false) {
         for (const j of [-1, 1])
           b.box('wood', x + q * off + j * (ww / 2 - 0.035), h + 1.055, Z, 0.07, 1.265, 0.254, 0x544439, false)
         b.box('metal', x + q * off, h + 1.055, Z, 0.065, 1.265, 0.13, 0x443c32, false)
-        for (let j = 0; j < (rng() < 0.52 ? 2 : 1); j++)
+        for (let j = 0; j < (rng() < 0.52 ? 2 : 1); j++) {
+          const angle = (rng() - 0.5) * 0.28
+          // The exterior ladder takes precedence over the board behind its rungs.
+          if (s !== 1 || q !== 1)
+            b.space.registerBar({
+              x: x + q * off,
+              y: h + 1.35 + j * 0.55 + 0.1 / Math.cos(angle),
+              rise: s * Math.tan(angle),
+              lip: 0.04,
+              z: Z + s * 0.16,
+              width: ww + 0.26,
+              nx: 0,
+              nz: s,
+              board: true,
+            })
           b.instance(
             'cube',
             'wood',
@@ -115,8 +129,9 @@ function house(b, p, x, z, floors, industrial = false, camp = false) {
             0x806858,
             0,
             0,
-            (rng() - 0.5) * 0.28,
+            angle,
           )
+        }
       }
       // side windows
       b.box(m, X, h, z, 0.24, 1.04, 11.52, t)
@@ -127,6 +142,16 @@ function house(b, p, x, z, floors, industrial = false, camp = false) {
         b.box('cement', X, h + 1.04, z + q * 2.55, 0.375, 0.073, 1.9, 0xb2a496, false)
         for (const j of [-1, 1])
           b.box('wood', X, h + 1.113, z + q * 2.55 + j * 0.92, 0.255, 1.207, 0.06, 0x645647, false)
+        b.space.registerBar({
+          x: X + s * 0.175,
+          y: h + 1.85,
+          z: z + q * 2.55,
+          width: 2.13,
+          lip: 0.055,
+          nx: s,
+          nz: 0,
+          board: true,
+        })
         b.box('wood', X + s * 0.175, h + 1.54, z + q * 2.55, 0.11, 0.31, 2.13, 0x684b3b, false)
       }
       b.box(m, X, h + 1.04, z, 0.24, 1.28, 3.2, t)
@@ -341,7 +366,7 @@ export function stations(b) {
     b.door(x - 0.69, y, z + 10.86, 1.38, 'wood', true)
     b.box('wood', x + 0.69, y, z + 10.86, 1.38, 2.3, 0.16)
     for (const h of [0.6, 1.6]) b.box('wood', x + 0.69, y + h, z + 11, 1.48, 0.19, 0.11, 0x635140)
-    b.sign('POLİS', x, y + 3.53, z + 11.11, 6.65, 1.47, 0, '#103b7d', '#ffffff')
+    b.sign('KARAKOL', x, y + 3.53, z + 11.11, 6.65, 1.47, 0, '#103b7d', '#ffffff')
     b.sign('KARAKOL', x - 14.05, y + 3.21, z, 6, 1.22, -Math.PI / 2)
     slab(b, x, y + 4.7, z, -14, -11, 28, 22, 12, -3.83, 1.65, 2.13)
     terraceDetails(b, x, y + 4.7, z, 14, 11)

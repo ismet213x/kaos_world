@@ -31,10 +31,26 @@ try {
   await page.goto(server.resolvedUrls.local[0])
   await page.click('#play:enabled', { timeout: 90000 })
   await page.waitForFunction(() => kaos.state.mode === 'play')
+  for (const [quality, far, size] of [
+    ['low', 105, 1024],
+    ['high', 200, 3072],
+    ['medium', 145, 2048],
+  ]) {
+    await page.evaluate((value) => {
+      const select = document.getElementById('quality')
+      select.value = value
+      select.dispatchEvent(new Event('change'))
+    }, quality)
+    await page.waitForFunction(
+      ([far, size]) =>
+        kaos.view.camera.far === far && kaos.view.scene.userData.sun.shadow.map?.width === size,
+      [far, size],
+    )
+  }
   await page.evaluate(async () => {
     const { p, combat: c, state, world } = kaos
     const { spawn } = await import('/src/ai/population.js')
-    const { hit } = await import('/src/ai/damage.js')
+    const { hit, knockOff } = await import('/src/ai/damage.js')
     const { punches } = await import('/src/combat/fists.js')
     const { pose } = await import('/src/ai/rig.js')
     const { V } = await import('/src/combat/queries.js')
@@ -146,6 +162,23 @@ try {
           }
         }
         if (mode !== 'stagger' && mode !== 'chase') pose(a, 0, state.night, p, world.space)
+        if (mode === 'pieces') {
+          const dir = new V(0, 0, -1)
+          const mark = a.rig.bones.head.localToWorld(new V(0, 0.1, 0))
+          ai.live.push(a)
+          const h = ai.closest(mark.clone().add(new V(0, 0, 0.85)), dir, 1.1, false, 0, null, true)
+          if (!h || h.zone !== 'head') throw Error(a.rig.model + ' aim: ' + h?.zone)
+          for (const zone of ['head', 'leftArm', 'rightLeg']) {
+            knockOff(a, zone, dir, c.fx, false, i % 2 === 1)
+            const piece = c.fx.pieces.at(-1)
+            const meshes = piece.node.children.filter((o) => o.isMesh)
+            if (!meshes.length || !meshes.some((o) => o.material.map)) throw Error(a.rig.model + '/' + zone)
+            piece.root.position.z += 1.2
+            if (zone === 'head') piece.root.position.y = 11.25
+            if (zone === 'leftArm') piece.root.position.x += 0.12
+          }
+          return
+        }
         if (fall) ai.corpses.push(a)
         else ai.live.push(a)
       })
@@ -170,6 +203,7 @@ try {
     'crawl',
     'fallen',
     'acid',
+    'pieces',
     'idle',
     'guard',
     'jab',
@@ -192,16 +226,33 @@ try {
       assert.equal(checks.length, 6)
       assert.equal(new Set(checks.map((v) => v.model)).size, 4)
       for (const c of checks)
-        assert.ok(c.longest < 0.42 && Math.abs(c.low) < 0.04 && c.hi > 1.56 && c.hi < 1.96 && c.mixer, JSON.stringify(c))
+        assert.ok(
+          c.longest < 0.42 && Math.abs(c.low) < 0.04 && c.hi > 1.56 && c.hi < 1.96 && c.mixer,
+          JSON.stringify(c),
+        )
     }
   }
   ;(await import('node:fs')).writeFileSync(path + 'edges.json', JSON.stringify(reports))
   for (const [pose, figures] of Object.entries(reports)) {
     for (const { model, edges } of figures) {
-      for (const [material, mm] of edges)
-        assert.ok(mm < 140, `${pose} / ${model} / ${material} — ${mm} mm`)
+      for (const [material, mm] of edges) assert.ok(mm < 140, `${pose} / ${model} / ${material} — ${mm} mm`)
     }
   }
+  await page.evaluate(async () => {
+    const { p, world, combat } = kaos
+    const { getTerrainHeight } = await import('/src/world/terrain.js')
+    const b = world.hangBars.find(
+      (v) => v.board && v.nz === -1 && Math.abs(v.rise) > 0.09 && v.y - getTerrainHeight(v.x, v.z) < 2 && Math.abs(v.x) < 50,
+    )
+    const x = b.x,
+      z = b.z + b.nz * 0.64
+    Object.assign(p, { x, y: getTerrainHeight(x, z), z, yaw: Math.atan2(b.nx, b.nz), pitch: 0, ground: true })
+    combat.ai.live = []
+    for (let i = 0; i < 79; i++)
+      p.tick(1 / 120, { down: () => false, take: (key) => key === 'Space' && (i === 0 || i === 26) })
+    if (p.ladder || !p.hang?.bar.board) throw Error('Tahtaya tutunulamadı')
+  })
+  await shot('board')
   console.log('captured', path, errors.slice(0, 4))
   assert.equal(errors.length, 0)
 } finally {

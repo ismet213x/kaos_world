@@ -1,3 +1,4 @@
+import { detachSkin } from './skins.js'
 import { V } from '../combat/queries.js'
 import { emit, state } from '../core/state.js'
 import { joint, part } from './shapes.js'
@@ -20,7 +21,7 @@ function snapshot(node) {
   node.matrixWorld.decompose(root.position, root.quaternion, root.scale)
   const copy = (src, parent) => {
     for (const c of src.children)
-      if (c.visible) {
+      if (c.visible && !c.contactOnly && c.name !== 'wound') {
         const o = c.shape ? part(parent, c.shape, c.tint, 0, 0, 0, 1, 1, 1) : joint(parent)
         o.position.copy(c.position)
         o.quaternion.copy(c.quaternion)
@@ -32,6 +33,24 @@ function snapshot(node) {
   node.visible = false
   return root
 }
+function stump(node, width, tint, sign, head, leg, paired = false) {
+  const end = joint(node)
+  if (sign < 0) end.rotation.x = Math.PI
+  part(end, 'cuff', tint, 0, 0, 0, width, 0.052, width)
+  part(end, 'muscleCut', 0x58141c, 0, 0, 0, width, 0.048, width)
+  for (const side of paired ? [-1, 1] : [0]) {
+    const w = width * (paired ? 0.13 : leg ? 0.24 : 0.2)
+    const shaft = joint(end, side * width * 0.12, 0, 0)
+    shaft.rotation.z = 0.1 + side * 0.08
+    const length = head ? 0.049 : leg ? 0.061 : 0.046
+    part(shaft, 'tube', 0xc7b490, 0, length / 2, 0, w, length, w * 0.92)
+    part(shaft, 'pin', 0x582728, 0, length, 0, w * 0.59, 0.003, w * 0.53)
+    part(shaft, 'pin', 0xe1ccaa, w * 0.31, length, 0, w * 0.26, 0.012, w * 0.46)
+    if (head) for (const y of [0.022, 0.038]) part(shaft, 'tube', 0xaf9879, 0, y, 0, w * 1.48, 0.01, w * 1.23)
+  }
+  return end
+}
+
 function cut(node, width, sign, head) {
   const end = joint(node)
   end.rotation.x = sign < 0 ? Math.PI : 0
@@ -58,33 +77,67 @@ function cut(node, width, sign, head) {
   }
   return end
 }
-export function knockOff(a, zone, vector, fx, heavy = false) {
+export function knockOff(a, zone, vector, fx, heavy = false, distal = false) {
   const cap = zone === 'cap',
     head = zone === 'head',
     leg = zone.endsWith('Leg')
-  const node = a.rig.bones[cap ? 'cap' : limbRoot[zone]]
+  if (a.missing[zone]) return
+  const side = zone.startsWith('left') ? 'left' : 'right'
+  distal = distal && (leg || zone.endsWith('Arm'))
+  const key = distal ? side + (leg ? 'Shin' : 'Forearm') : limbRoot[zone]
+  const node = a.rig.bones[cap ? 'cap' : key]
   if (!node?.visible) return
   const copy = snapshot(node)
+  const measured = !cap && detachSkin(a, zone, node, copy, distal)
   const velocity = new V(vector.x, 0, vector.z)
   if (velocity.lengthSq() < 0.001) velocity.set(0, 0, -1)
   velocity.normalize().multiplyScalar(heavy ? 5 : 2.6 + Math.random() * 1.6)
   velocity.y = cap ? 3.5 : heavy ? 6.2 : head ? 5.7 : 4.25 + Math.random()
   if (!cap) {
     a.missing[zone] = true
+    if (distal) {
+      a.rig.distal = (a.rig.distal || 0) | (1 << ((side === 'left' ? 7 : 9) + Number(leg)))
+      if (a.wounds[zone]) a.wounds[zone].visible = false
+    }
     const socket = joint(node.parent, ...node.position.toArray())
-    const wound = cut(socket, leg ? 0.16 : 0.13, head ? 1 : -1, head)
-    cut(copy, leg ? 0.16 : 0.13, head ? -1 : 1, head)
+    const model = a.rig.model
+    const diameter = node.children.find((c) => c.zone === zone)?.scale.x ?? 0.13
+    const width = Math.min(head ? 0.135 : leg ? 0.156 : 0.15, diameter * 0.94, measured || diameter)
+    const tint =
+      model === 'reaper'
+        ? 0x7d6557
+        : model === 'spitter'
+          ? 0x935643
+          : model === 'civilian'
+            ? leg
+              ? 0x454738
+              : 0x827961
+            : head || (distal && !leg)
+              ? 0x706353
+              : a.police
+                ? 0x26364c
+                : leg
+                  ? 0x343738
+                  : 0x686258
+    if (!head) socket.quaternion.copy(node.quaternion)
+    const wound = head
+      ? cut(socket, 0.13, 1, true)
+      : stump(socket, width, tint, -1, false, leg, distal && !leg)
+    stump(copy, width, tint, head ? -1 : 1, head, leg, distal && !leg)
     fx.jet(wound, velocity)
     fx.puff(copy.position, 0x78181c, 19, velocity, 0.022, 0.43, 12)
-    fx.stain(new V(a.x, a.y, a.z))
+    if (!head && !a.dead && a.health > 0) fx.stain(new V(a.x, a.y, a.z), 0.27)
     if (leg) a.crawler = true
-    if (head) a.health = 0
+    if (head) {
+      a.health = 0
+      if (a.rig.cap) a.rig.cap.visible = false
+    }
     a.action = null
     emit('sound', 'break')
   }
   fx.fly(copy, velocity, cap ? 0.058 : head ? 0.12 : 0.095, cap ? 45 : Infinity, cap ? 'cap' : 'piece')
 }
-export function hit(a, zone, point, vector, weapon, fx, night, range) {
+export function hit(a, zone, point, vector, weapon, fx, night, range, distal = false) {
   if (a.missing[zone]) return
   const gun = weapon.id === 'pistol',
     fist = weapon.id === 'fists',
@@ -113,7 +166,6 @@ export function hit(a, zone, point, vector, weapon, fx, night, range) {
     motion.power = heavy || weapon.id === 'pick' || mace || zone === 'head' ? 1 : 0.31
     a.push.addScaledVector(vector, weapon.force)
   }
-  if (zone === 'head' && a.rig.cap) knockOff(a, 'cap', vector, fx)
   if (zone === 'sac' && !fist) {
     a.rig.sac.visible = false
     a.missing.sac = true
@@ -146,7 +198,7 @@ export function hit(a, zone, point, vector, weapon, fx, night, range) {
       else if (fraction === 1 && !corpse && !brute) left = Math.max(1, left)
       a.limbIntegrity[zone] = Math.max(0, left)
       if (zone.endsWith('Leg') && left < base * 0.65) a.limp = true
-      if (left <= 0 && state.gore) knockOff(a, zone, vector, fx, heavy || mace)
+      if (left <= 0 && state.gore) knockOff(a, zone, vector, fx, heavy || mace, distal)
       else if (left < base * 0.6) {
         const limb = a.rig.bones[limbRoot[zone]]
         if (!a.wounds[zone]) {
@@ -163,6 +215,7 @@ export function hit(a, zone, point, vector, weapon, fx, night, range) {
             0.042,
             head ? 0.204 : leg ? 0.174 : 0.138,
           )
+          mark.name = 'wound'
           mark.rotation.z = 0.32
           a.wounds[zone] = mark
         }
@@ -175,6 +228,7 @@ export function hit(a, zone, point, vector, weapon, fx, night, range) {
       }
     }
   }
+  if (zone === 'head' && a.rig.cap && !a.missing.head) knockOff(a, 'cap', vector, fx)
   if (corpse) return 0
   if (
     a.action &&
@@ -214,7 +268,7 @@ export function hit(a, zone, point, vector, weapon, fx, night, range) {
       fx.puff(at, 0x849843, 5, undefined, 0.26, 0.53, -0.09, 'vapor')
       fx.puff(at, 0x586913, 9, undefined, 0.014, 0.39, 8, 'drop')
     }
-    if (state.gore) fx.stain(new V(a.x, a.y, a.z), 1.32, 0x57151f)
+    a.pendingPool = state.gore
     emit('kill', { type: a.type, police: a.police, zone })
   }
   return damage

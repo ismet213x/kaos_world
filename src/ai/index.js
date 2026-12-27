@@ -1,3 +1,4 @@
+import { skinHit } from './sections.js'
 import { Navigator, steer, traverse } from './navigation.js'
 import { getTerrainHeight } from '../world/terrain.js'
 import { emit, state } from '../core/state.js'
@@ -122,7 +123,7 @@ export class AI {
       }
     }
   }
-  closest(origin, dir, max, dead = false, inflate = 0, skip) {
+  closest(origin, dir, max, dead = false, inflate = 0, skip, useSkin = false) {
     let best = null
     for (const a of dead ? this.corpses : this.live) {
       if (skip?.has(a)) continue
@@ -133,8 +134,14 @@ export class AI {
       )
         continue
       const center = eyes(a, a.dead || a.crawler ? 0.29 : 0.94)
-      if (center.distanceTo(origin) > max + 1.55 || newRayDistance(center, origin, dir) > 2.15) continue
-      const h = hitRig(a, origin, dir, max, inflate)
+      const distance = center.distanceTo(origin)
+      if (distance > max + 1.55 || newRayDistance(center, origin, dir) > 2.15) continue
+      let h = hitRig(a, origin, dir, max, inflate)
+      if (useSkin && h?.zone !== 'sac' && !h?.node?.parent?.name?.startsWith('cap')) {
+        const instance = this.skins.show(a, distance)
+        // An open seam or back-facing triangle must not erase an exact centre-ray contact.
+        if (instance) h = skinHit(a, instance, origin, dir, max) ?? h
+      }
       if (h) {
         best = h
         max = h.distance
@@ -144,8 +151,24 @@ export class AI {
   }
   strike(h, direction, weapon) {
     const a = h.actor
+    // A partial cut leaves a hittable upper limb, without a second sever.
+    if (a.missing[h.zone] && a.rig.distal && !a.dead) {
+      const side = h.zone.startsWith('left') ? 'left' : 'right'
+      if (h.zone.endsWith('Arm') && a.rig.bones[side + 'UpperArm'].visible) h.zone = 'torso'
+      if (h.zone.endsWith('Leg') && a.rig.bones[side + 'Thigh'].visible) h.zone = 'gut'
+    }
     const wasDead = a.dead
-    hit(a, h.zone, h.point, direction, weapon, this.fx, state.night, h.distance)
+    hit(
+      a,
+      h.zone,
+      h.point,
+      direction,
+      weapon,
+      this.fx,
+      state.night,
+      h.distance,
+      h.distal ?? /Forearm|Hand|Shin|Foot/.test(h.node?.parent?.name),
+    )
     if (this.p.flying) a.aggro = 0
     if (a.dead && !wasDead) {
       a.travel = null
@@ -167,7 +190,7 @@ export class AI {
       absorbed = Math.min(amount, p.armor || 0)
     p.armor = (p.armor || 0) - absorbed
     p.health = Math.max(0, p.health - amount + absorbed)
-    this.shake = d > 5 ? 0.24 : 0.105
+    this.shake = Math.max(this.shake, 0.105 + Math.min(0.115, (amount - absorbed) * 0.005))
     emit('sound', 'hurt')
   }
   sense(a, d, delta, safe) {
@@ -456,6 +479,16 @@ export class AI {
       if (a.age < 2 || a.vy) {
         this.move(a, dt)
         pose(a, dt, state.night, this.p, this.space)
+      }
+      if (a.pendingPool && !a.vy && a.rig.motion.settled && a.push.lengthSq() < 0.02) {
+        a.pendingPool = false
+        if (state.gore) {
+          const { chest, pelvis } = a.rig.bones
+          const center = chest.getWorldPosition(new V()).lerp(pelvis.getWorldPosition(new V()), 0.32)
+          const floor = floorAt(this.space, center.x, center.y + 0.05, center.z, 0.01)
+          if (Math.abs(floor - a.y) > 0.45) center.set(a.x, a.y, a.z)
+          this.fx.stain(center, 1.32, 0x57151f)
+        }
       }
     }
     this.fx.tick(dt)

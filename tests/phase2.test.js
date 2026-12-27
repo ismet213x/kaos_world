@@ -123,6 +123,52 @@ test('hit tests resolve animated parts and occlusion by solids', () => {
   assert.equal(a.health, 100)
   assert.equal(trace(space, eyes(p), new V(0, -1, 0), 4).material, 'rock')
 })
+test('a seam in the visible skin retains the centre hit, not a hit behind a wall', () => {
+  const { c, add, p } = setup()
+  const a = add()
+  const target = a.rig.bones.chest.localToWorld(new V(0, 0.08, 0))
+  const dir = target.sub(eyes(p)).normalize()
+  c.ai.skins.show = () => ({ parts: [] })
+  const cast = (limit) => c.ai.closest(eyes(p), dir, limit, false, 0, null, true)
+  assert.equal(cast(2)?.actor, a)
+  assert.equal(cast(0.25), null)
+})
+
+test('a remaining upper arm takes damage after an elbow cut without dropping another arm', () => {
+  const { c, add } = setup()
+  const a = add('reaper')
+  a.limbIntegrity.leftArm = 1
+  const strike = () =>
+    c.ai.strike(
+      { actor: a, zone: 'leftArm', point: eyes(a, 1.2), distance: 1.2, distal: true },
+      new V(0, 0, -1),
+      arsenal[0],
+    )
+  strike()
+  assert.ok(a.missing.leftArm && a.rig.bones.leftUpperArm.visible)
+  const health = a.health
+  strike()
+  assert.ok(a.health < health)
+  assert.equal(c.fx.pieces.length, 1)
+})
+
+test('a single pool grows under the final body after knockback for all variants', () => {
+  for (const type of ['walker', 'runner', 'spitter', 'reaper']) {
+    const { c, add, run } = setup()
+    const a = add(type)
+    a.health = 1
+    c.ai.strike({ actor: a, zone: 'torso', point: eyes(a, 1.2), distance: 1.2 }, new V(0, 0, -1), arsenal[2])
+    assert.ok(!c.fx.marks.some((m) => m.pool))
+    run(2.2)
+    const pools = c.fx.marks.filter((m) => m.pool)
+    assert.equal(pools.length, 1, type)
+    const center = a.rig.bones.chest.getWorldPosition(new V())
+    const pool = pools[0].root.position
+    assert.ok(Math.hypot(pool.x - center.x, pool.z - center.z) < 0.19, type)
+    assert.ok(Math.abs(pool.z + 1.6) > 0.5)
+  }
+})
+
 test('each melee sequence sweeps targets once and spends stamina', () => {
   for (let i = 0; i < 3; i++)
     for (let j = 0; j < 4; j++) {

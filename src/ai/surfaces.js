@@ -245,6 +245,7 @@ export function surface(kind) {
   return maps
 }
 const fabrics = {
+  cuff: 'cuff',
   farChest: 'shirt',
   farLimb: 'denim',
   skull: 'face',
@@ -290,7 +291,7 @@ export function material(key) {
   const name = fabrics[key],
     m = new T.MeshStandardMaterial({ roughness: 0.96, ...(name ? surface(name) : {}) })
   if (key === 'hair') m.alphaTest = 0.53
-  if (key === 'wet' || key === 'drop' || key === 'iris') m.roughness = 0.34
+  if (key === 'muscleCut' || key === 'wet' || key === 'drop' || key === 'iris') m.roughness = 0.34
   if (name === 'pool' || name === 'acid')
     Object.assign(m, {
       transparent: true,

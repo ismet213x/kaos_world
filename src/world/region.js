@@ -67,7 +67,7 @@ function streets(b) {
       const target = [...towns].sort((a, c) => Math.hypot(a.x - x, a.z - z) - Math.hypot(c.x - x, c.z - z))[0]
       b.box('metal', p.x, p.y, p.z, 0.123, 3.2, 0.123)
       b.sign(target.name.toLocaleUpperCase('tr') + '  ↑', p.x, p.y + 2.94, p.z, 3.3, 0.78, theta + Math.PI)
-      b.sign('POLİS  ↑', p.x, p.y + 2.07, p.z, 3.3, 0.78, theta + Math.PI, '#1d4076')
+      b.sign('KARAKOL  ↑', p.x, p.y + 2.07, p.z, 3.3, 0.78, theta + Math.PI, '#1d4076')
     }
   }
   for (const p of towns) {
