@@ -77,3 +77,4 @@ Kızılvadi’de güvenli bölgenin bulunduğu binanın doğu cephesinde sarı i
 - `src/core/state.js` içindeki olay sistemi ses ve etkileşim olaylarını taşır. Silahlar ve vuruşlar `src/combat/`, zombi davranışları ve hasar modeli `src/ai/` altında çalışır. Arama sonuçları `src/inventory/index.js` içindeki 20 yuvalı çantaya aktarılır. Taşan eşyalar dünyada kalır. Sonuçlar ayrıca `loot` olayıyla yayımlanır. Bulunan mermiler yedeklere eklenir.
 - `src/world/terrain.js` çizim ve fizik için ortak yükseklik ızgarasını kullanır. Statik engeller `Space` ızgarasına, hareketli kapılar ayrı listeye eklenir. Kalas ve eğimli rampalar için yüzey yüksekliği yürüyüş konumuna göre hesaplanır.
 - Her tur bağımsızdır. Yeniden başlatma çantayı, silahları, kapıları, ganimetleri ve istatistikleri sıfırlar.
+.
