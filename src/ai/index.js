@@ -97,7 +97,20 @@ export class AI {
       if (a) list.push(a)
     }
   }
+  forgetPlayer() {
+    for (const a of this.live) {
+      a.aggro = a.alert = a.think = 0
+      a.sight = false
+      a.action = a.path = null
+      if (a.travel) {
+        a.travel = null
+        a.vy = -0.1
+      }
+      a.dir.set(0, 0, 0)
+    }
+  }
   noise() {
+    if (this.p.flying) return
     for (const a of this.live) {
       if (
         Math.hypot(a.x - this.p.x, a.y - this.p.y, a.z - this.p.z) < 45 + 30 * state.night &&
@@ -133,6 +146,7 @@ export class AI {
     const a = h.actor
     const wasDead = a.dead
     hit(a, h.zone, h.point, direction, weapon, this.fx, state.night, h.distance)
+    if (this.p.flying) a.aggro = 0
     if (a.dead && !wasDead) {
       a.travel = null
       a.path = null
@@ -144,7 +158,7 @@ export class AI {
   }
   hurt(d) {
     const p = this.p
-    if (safeAt(p) || p.health <= 0) return
+    if (p.flying || safeAt(p) || p.health <= 0) return
     if (p.blocking && p.stamina >= 7 && d > 5) {
       p.stamina -= 7
       d *= 0.32
@@ -418,7 +432,7 @@ export class AI {
       this.maintain()
       this.spawnTimer = 0.27
     }
-    const safe = safeAt(this.p)
+    const safe = this.p.flying || safeAt(this.p)
     for (const a of this.live) {
       a.pending = (a.pending || 0) + dt
       if (

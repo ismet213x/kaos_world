@@ -39,6 +39,27 @@ export function prepare() {
   }
 }
 export function bind(p, input, combat) {
+  function debugLabels() {
+    el('debugHealth').textContent = 'Can 1000 — ' + (p.savedHealth ? 'AÇIK' : 'KAPALI')
+    el('debugFlight').textContent = 'Uçma + Görünmezlik — ' + (p.flying ? 'AÇIK' : 'KAPALI')
+  }
+  el('debugHealth').onclick = () => {
+    if (p.savedHealth) {
+      p.maxHealth = p.savedHealth.maxHealth
+      p.health = Math.min(p.maxHealth, Math.max(0, p.savedHealth.health))
+      p.savedHealth = null
+    } else {
+      p.savedHealth = { health: p.health, maxHealth: p.maxHealth }
+      p.health = p.maxHealth = 1000
+    }
+    debugLabels()
+    hud(p, combat.prompt)
+  }
+  el('debugFlight').onclick = () => {
+    p.toggleFlight()
+    if (p.flying) combat.ai.forgetPlayer()
+    debugLabels()
+  }
   el('gore').onchange = (e) => {
     state.gore = e.target.selectedIndex === 0
     if (!state.gore) combat.fx.clear()
@@ -52,6 +73,7 @@ export function bind(p, input, combat) {
     if (next === 'map') drawMap(p, combat.lootWorld)
     if (['inventory', 'death'].includes(next) && document.pointerLockElement) document.exitPointerLock()
     if (next === 'pause') {
+      debugLabels()
       el('cycle').textContent = 'Gündüz / Gece Geçişi'
       if (document.pointerLockElement) document.exitPointerLock()
       el('paused').textContent = p.health <= 0 ? 'HAYATTA KALAMADIN' : 'DURAKLATILDI'
@@ -231,9 +253,10 @@ function bearings(p) {
 export function hud(p, prompt) {
   const hp = Math.ceil(p.health),
     stamina = Math.round(p.stamina)
-  if (el('health').value !== hp) {
+  if (el('health').value !== hp || el('health').max !== p.maxHealth) {
+    el('health').max = p.maxHealth
     el('health').value = hp
-    el('hurt').style.opacity = (1 - hp / 100) ** 2
+    el('hurt').style.opacity = (1 - hp / p.maxHealth) ** 2
   }
   label('life', hp)
   if (el('energy').value !== stamina) el('energy').value = stamina

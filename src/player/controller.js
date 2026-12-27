@@ -54,6 +54,10 @@ export class Controller {
       airTime: 0,
       landing: 0,
       health: 100,
+      maxHealth: 100,
+      savedHealth: null,
+      flying: false,
+      safeLanding: false,
       armor: 0,
       boost: 0,
       wrap: 0,
@@ -116,6 +120,30 @@ export class Controller {
       if (this.ground && y >= this.y - step) this.y = y
     } else this[axis === 'x' ? 'vx' : 'vz'] = 0
   }
+  toggleFlight() {
+    this.flying = !this.flying
+    this.mantle = this.hang = this.ladder = this.leap = null
+    this.jumped = this.ground = this.sprint = this.releaseForward = false
+    this.vx = this.vy = this.vz = this.airTime = this.landing = 0
+    this.slide = this.roll = this.rolling = this.buffer = this.coyote = 0
+    this.height = stand
+    this.eye = 1.62
+    this.safeLanding = !this.flying
+    if (this.flying) return
+    const { x, z } = this
+    this.near = this.space.nearby(x, z, 3, this.near)
+    this.y = Math.max(this.y, terrain(x, z))
+    // Resolve overlapping solids from below without skipping a clear interior.
+    let top
+    do {
+      top = this.y
+      for (const b of this.near) {
+        if (!intersects(b, x, z, radius)) continue
+        const roof = surface(b, x, z)
+        if (roof > this.y && roof - b.h < this.y + stand) this.y = roof
+      }
+    } while (this.y > top)
+  }
   vertical(dt) {
     const p = this.y
     this.vy -= 21 * dt
@@ -138,13 +166,14 @@ export class Controller {
           this.rolling = 0.49
           emit('sound', 'slide')
         }
-        if (hit > 13) this.health = Math.max(0, this.health - (hit - 13) * 5 * (this.rolling > 0 ? 0.35 : 1))
+        if (hit > 13 && !this.safeLanding) this.health = Math.max(0, this.health - (hit - 13) * 5 * (this.rolling > 0 ? 0.35 : 1))
         if (hit > 3) emit('sound', 'land')
       }
       this.leap = null
       this.y = floor
       this.vy = 0
       this.ground = true
+      this.safeLanding = false
       this.jumped = false
       this.coyote = 0.105
     } else {
@@ -304,6 +333,19 @@ export class Controller {
     if (tap('KeyT')) {
       this.light = !this.light
       emit('sound', 'click')
+    }
+    if (this.flying) {
+      const forward = Number(w) - Number(s)
+      const side = Number(key('KeyD')) - Number(key('KeyA'))
+      const down = key('ShiftLeft') || key('ShiftRight') || key('ControlLeft') || key('ControlRight')
+      const speed = 12 / Math.max(1, Math.hypot(forward, side))
+      this.vx = (this.fx * forward - this.fz * side) * speed
+      this.vz = (this.fz * forward + this.fx * side) * speed
+      this.vy = (Number(key('Space')) - Number(down)) * 12
+      this.x = clamp(this.x + this.vx * dt, -749.5, 749.5)
+      this.z = clamp(this.z + this.vz * dt, -749.5, 749.5)
+      this.y = Math.max(terrain(this.x, this.z), this.y + this.vy * dt)
+      return
     }
     if (this.hang) {
       hanging(this, dt, input, jump, pressed || s || tap('KeyS'))
