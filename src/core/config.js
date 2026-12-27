@@ -1,0 +1,52 @@
+// At this depth daylight haze masks over 99.5% of the scene.
+export const VIEW_DISTANCE = 145
+export const SIZE = 1500,
+  HALF = SIZE / 2,
+  FLOOR = 3.4
+export const towns = [
+  { name: 'Kızılvadi', x: 0, z: 0, h: 10, rows: 6, cols: 4 },
+  { name: 'Taşkaya', x: -350, z: -380, h: 84, rows: 4, cols: 4 },
+  { name: 'Demirhane', x: 390, z: -300, h: 30, rows: 4, cols: 2 },
+].map((p) => ({ ...p, zoneType: 'town' }))
+export const police = [
+  { x: 21, z: -178, h: 19 },
+  { x: 0, z: -561, h: 62 },
+  { x: 411, z: 120, h: 16 },
+].map((p, i) => ({ ...p, name: ['Vadi', 'Geçit', 'Doğu'][i] + ' Karakolu', zoneType: 'police' }))
+export const farms = [
+  [-155, 120, 22],
+  [-420, 254, 60],
+  [142, 278, 25],
+  [285, -155, 38],
+  [-180, -284, 53],
+  [485, 340, 72],
+  [-470, -96, 97],
+  [103, -395, 75],
+  [-36, 418, 27],
+  [310, 490, 48],
+].map(([x, z, h]) => ({ x, z, h, zoneType: 'rural' }))
+export const safeZones = [],
+  containerAnchors = [],
+  armoryRooms = []
+export const pois = [...towns, ...police]
+export function random(seed = 36) {
+  return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+}
+export const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
+export const mix = (a, b, f) => a + (b - a) * f
+export const smooth = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x))
+
+// [hour, elapsed seconds]. A shorter night keeps the long daylight traversals playable.
+export const cycle = {
+  start: 16.5,
+  transition: 1.35,
+  keys: [
+    [0, 0],
+    [5.5, 200],
+    [7.25, 290],
+    [17.25, 935],
+    [19.5, 1035],
+    [24, 1200],
+  ],
+  presets: [6.25, 11.5, 18.75, 22.5],
+}
