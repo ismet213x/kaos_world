@@ -25,7 +25,7 @@ function pin(h, s, t, out) {
   const y = b.board ? timberTop(b, offset) : b.y + 0.068 + (b.deflection || 0)
   out.set(
     b.x + b.ax * offset + b.nx * h.side * lip,
-    y + lift * 0.071 + 0.002 * Math.sin(t * 43 + s) * tremor,
+    y + lift * 0.083 + 0.002 * Math.sin(t * 43 + s) * tremor,
     b.z + b.az * offset + b.nz * h.side * lip,
   )
   return lift
@@ -37,10 +37,10 @@ export function hangPose(a, p, c, camera, view) {
   const hand = a.hand
   let open = 1
   if (!h) {
-    const f = smooth(p.leap.time / 0.28)
+    const f = smooth((p.leap.time - (s < 0 ? 0.027 : 0)) / 0.26)
     hand.position.set(
       s * (0.21 + f * 0.123),
-      -0.25 + 0.16 * f - 0.12 * Math.sin(Math.PI * smooth(p.leap.time / 0.15)),
+      -0.25 + 0.19 * f - 0.105 * Math.sin(Math.PI * smooth(p.leap.time / 0.15)),
       -0.43 - 0.132 * f,
     )
     hand.rotation.set(-0.62 + f * 0.81, s * -0.45, s * 1.16)

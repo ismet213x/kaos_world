@@ -7,6 +7,7 @@ export { pose } from './motion.js'
 export function makeRig(seed, type, police = false) {
   const rand = random(seed),
     runner = type === 'runner',
+    blood = type === 'blood',
     spitter = type === 'spitter',
     vest = police && rand() < 0.48
   const root = joint(null, 0, 0, 0, 'root'),
@@ -24,8 +25,15 @@ export function makeRig(seed, type, police = false) {
   const neck = bone(chest, 'neck', 0, 0.233, 0.026),
     head = bone(neck, 'head', 0, 0.078, 0.04),
     jaw = bone(head, 'jaw', 0, 0.014, 0.046)
-  const size =
-    type === 'reaper' ? 1.12 : spitter ? 1.06 : runner ? 1.065 + rand() * 0.043 : 1.025 + rand() * 0.052
+  const size = blood
+    ? 1.48
+    : type === 'reaper'
+      ? 1.12
+      : spitter
+        ? 1.06
+        : runner
+          ? 1.065 + rand() * 0.043
+          : 1.025 + rand() * 0.052
   root.scale.set(size * (runner ? 0.94 : spitter ? 1.12 : 0.96 + rand() * 0.08), size, size)
   bones.upperSpine = chest
   bones.lowerJaw = jaw
@@ -33,10 +41,10 @@ export function makeRig(seed, type, police = false) {
     shirt = police ? 0x273956 : 0x524d48,
     pant = 0x414244,
     shoe = 0x27241f
-  const front = spitter ? 0.21 : 0.14
+  const front = blood ? 0.205 : spitter ? 0.21 : 0.14
   part(pelvis, 'trouser', pant, 0, -0.012, 0, 0.345, 0.21, 0.26, 'gut')
   part(spine, 'waist', shirt, 0, 0.088, 0, 0.35, 0.328, front * 2, 'gut')
-  part(chest, 'chest', shirt, 0, 0.087, 0, spitter ? 0.54 : 0.43, 0.39, front * 2, 'torso')
+  part(chest, 'chest', shirt, 0, 0.087, 0, blood ? 0.51 : spitter ? 0.54 : 0.43, 0.39, front * 2, 'torso')
   part(neck, 'neck', skin, 0, 0.024, 0, 0.17, 0.17, 0.16, 'head')
   part(
     head,
@@ -45,9 +53,9 @@ export function makeRig(seed, type, police = false) {
     0,
     0.102,
     0,
-    spitter ? 0.47 : 0.202,
-    spitter ? 0.435 : 0.255,
-    spitter ? 0.49 : 0.23,
+    blood ? 0.241 : spitter ? 0.47 : 0.202,
+    blood ? 0.296 : spitter ? 0.435 : 0.255,
+    blood ? 0.285 : spitter ? 0.49 : 0.23,
     'head',
   )
   const eyes = [],
@@ -83,7 +91,7 @@ export function makeRig(seed, type, police = false) {
     const thigh = bone(pelvis, side + 'Thigh', s * 0.092, -0.044)
     const shin = bone(thigh, side + 'Shin', 0, -0.387),
       foot = bone(shin, side + 'Foot', 0, -0.398)
-    const thick = spitter ? (s < 0 ? 1.66 : 1.15) : type === 'reaper' ? 0.8 : 1
+    const thick = blood ? 1.48 : spitter ? (s < 0 ? 1.66 : 1.15) : type === 'reaper' ? 0.8 : 1
     part(upper, 'muscle', shirt, 0, -0.124, 0, 0.145 * thick, 0.385, 0.145 * thick, arm)
     part(fore, 'forearm', skin, 0, -0.12, 0, 0.106 * thick, 0.33, 0.118 * thick, arm)
     part(
@@ -121,9 +129,20 @@ export function makeRig(seed, type, police = false) {
     )
       o.contactOnly = true
   })
-  const model = police || runner ? 'human' : type === 'walker' ? (rand() < 0.21 ? 'civilian' : 'human') : type
+  const model = police || runner || type === 'walker' ? 'human' : type
   // Keep the shoulder girdle close to each export's upper spine.
-  if (model === 'reaper' || model === 'civilian') {
+  if (blood) {
+    chest.position.y = 0.214
+    neck.position.set(0, 0.202, 0.066)
+    head.position.set(0, 0.066, 0.104)
+    jaw.position.set(0, -0.043, 0.048)
+    for (const l of sides) {
+      l.shoulder.position.set(l.s * 0.222, l.s > 0 ? 0.193 : 0.155, -0.018)
+      l.thigh.position.x = l.s * 0.12
+      l.fore.position.y = l.s > 0 ? -0.279 : -0.324
+      l.hand.position.y = l.s > 0 ? -0.294 : -0.343
+    }
+  } else if (model === 'reaper') {
     chest.position.y = 0.26
     neck.position.set(0, 0.166, 0)
     head.position.set(0, 0.092, 0.024)

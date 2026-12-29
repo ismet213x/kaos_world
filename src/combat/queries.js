@@ -25,6 +25,8 @@ export function clearAt(near, x, y, z, h = 1.83, r = 0.32) {
     return top > y + 0.005 && top - b.h < y + h - 0.005
   })
 }
+const leafRay = new T.Raycaster(),
+  leafHits = []
 const sharedRay = new T.Ray()
 const box = new T.Box3(),
   pt = new V()
@@ -59,14 +61,34 @@ export function trace(space, from, dir, length) {
       solid = b
     }
   }
-  for (const door of space.doors)
-    if (Math.abs(door.x - from.x) < length + 2 && Math.abs(door.z - from.z) < length + 2) check(door.body)
+  for (const door of space.doors) {
+    if (Math.abs(door.x - from.x) > length + 2 || Math.abs(door.z - from.z) > length + 2) continue
+    if (!door.pivot) {
+      check(door.body)
+      continue
+    }
+    const b = door.body
+    box.min.set(b.x0 - 0.06, b.y, b.z0 - 0.06)
+    box.max.set(b.x1 + 0.06, b.top, b.z1 + 0.06)
+    if (!ray.intersectBox(box, pt)) continue
+    leafRay.set(from, dir)
+    leafRay.far = distance
+    leafHits.length = 0
+    door.pivot.updateMatrixWorld()
+    leafRay.intersectObjects(door.pivot.children, false, leafHits)
+    if (leafHits.length) {
+      distance = leafHits[0].distance
+      solid = door.body
+      material = solid.material
+    }
+  }
   let last = -Infinity
   for (let d = 0; d <= distance + 0.25; d += 0.25) {
     ray.at(Math.min(distance, d), pt)
     if (pt.y <= terrain(pt.x, pt.z)) {
       distance = Math.min(distance, d)
       material = 'rock'
+      solid = null
       break
     }
     const key = Math.floor(pt.x / 8) * 1000 + Math.floor(pt.z / 8)

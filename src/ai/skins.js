@@ -1,4 +1,5 @@
-import { closeSockets, remaining, missingMask, freezeSection } from './sections.js'
+import { bloodBind, bloodGeometry } from './blood.js'
+import { prepareCells, closeSockets, remaining, missingMask, freezeSection } from './sections.js'
 import * as T from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { clamp, smooth } from '../core/config.js'
@@ -8,6 +9,7 @@ import { clamp, smooth } from '../core/config.js'
 const V = T.Vector3,
   Q = T.Quaternion,
   M = T.Matrix4
+// Combat palette order is shared with sections.js.
 const keys = ['pelvis', 'lowerSpine', 'chest', 'neck', 'head']
 const parents = ['', 'pelvis', 'lowerSpine', 'chest', 'neck']
 const mixamo = ['Hips', 'Spine', 'Spine2', 'Neck', 'Head']
@@ -51,15 +53,15 @@ function human(scale) {
     [0.122, 1.173, 0.13],
     [0.13, 1.36, 0.2],
     [0.13, 1.397, 0.264],
-    [0.323, 1.34, 0.167],
-    [0.331, 1.322, 0.429],
-    [0.261, 1.32, 0.68],
+    [0.318, 1.333, 0.148],
+    [0.336, 1.315, 0.414],
+    [0.267, 1.347, 0.676],
     [0.19, 0.838, 0.125],
     [0.294, 0.48, 0.34],
     [0.345, 0.111, 0.46],
-    [-0.068, 1.343, 0.17],
-    [-0.043, 1.334, 0.391],
-    [0.026, 1.29, 0.56],
+    [-0.071, 1.34, 0.112],
+    [-0.068, 1.33, 0.357],
+    [0.001, 1.286, 0.549],
     [0.01, 0.838, 0.036],
     [-0.036, 0.478, 0.043],
     [-0.112, 0.114, -0.165],
@@ -87,7 +89,8 @@ function weights(m, x, y, z) {
   if (m === 'hands' || z > 0.51) return [k + 1, k + 2, smooth((z - wrist + 0.049) / 0.069)]
   // The extended sleeves pass beside the chest at the same depth.
   // Gate each sleeve by its own armhole, never by depth alone.
-  if (z > 0.305) return [k, k + 1, smooth((z - (left ? 0.353 : 0.312)) / 0.126)]
+  if (z > 0.303 || (z > 0.271 && y > 1.24 && (x < 0.012 || x > 0.25)))
+    return [k, k + 1, smooth((z - (left ? 0.338 : 0.286)) / 0.148)]
   const side = Math.abs(x - 0.126)
   const arm = smooth((side - 0.104) / 0.096) * smooth((y - 1.205) / 0.099)
   if (arm > 0) return [2, k, arm]
@@ -157,7 +160,7 @@ function axes(points) {
     const j = (i - 5) % 6
     if (i === 1 || i === 2)
       return new Q().setFromUnitVectors(new V(0, 1, 0), points[i + 1].clone().sub(p).normalize())
-    if (i < 5 || j === 5) return new Q()
+    if (i < 5 || i === 17 || j === 5) return new Q()
     const dir = j === 2 ? p.clone().sub(points[i - 1]) : points[i + 1].clone().sub(p)
     return new Q().setFromUnitVectors(down, dir.normalize())
   })
@@ -194,13 +197,67 @@ function retarget(scene, clip, joints, basis) {
   )
   return { idle, walk }
 }
+// A small set of support points per bone keeps large claws, helmets and
+// shoulders above ground even when a corpse rolls onto an unusual side.
+function supportHull(template, inverses, names) {
+  const directions = []
+  for (let x = -1; x <= 1; x++)
+    for (let y = -1; y <= 1; y++)
+      for (let z = -1; z <= 1; z++) if (x || y || z) directions.push(new V(x, y, z))
+  const point = new V()
+  const hulls = names.map(() => directions.map(() => new V()))
+  const distances = names.map(() => directions.map(() => -Infinity))
+  for (const mesh of template.children) {
+    if (!mesh.isSkinnedMesh) continue
+    const { position, skinIndex, skinWeight } = mesh.geometry.attributes
+    for (let i = 0; i < position.count; i++) {
+      const j = skinIndex.getX(i)
+      if (skinWeight.getX(i) < (j === 3 ? 0.31 : 0.45)) continue
+      point.fromBufferAttribute(position, i).applyMatrix4(inverses[j])
+      for (let k = 0; k < directions.length; k++) {
+        const d = point.dot(directions[k])
+        if (d <= distances[j][k]) continue
+        distances[j][k] = d
+        hulls[j][k].copy(point)
+      }
+    }
+  }
+  return Object.fromEntries(names.map((key, i) => [key, hulls[i]]))
+}
+
+export function supportOffset(rig, joint, nx, nz, height) {
+  const points = skins[rig.model]?.hull[joint.name]
+  if (!points) return -Infinity
+  const e = joint.matrixWorld.elements
+  const x = e[1] + nx * e[0] + nz * e[2]
+  const y = e[5] + nx * e[4] + nz * e[6]
+  const z = e[9] + nx * e[8] + nz * e[10]
+  let min = Infinity
+  for (const p of points) min = Math.min(min, x * p.x + y * p.y + z * p.z)
+  return height - e[13] - min
+}
+
 export function prepareSkin(id, { scene, animations }) {
   scene.updateMatrixWorld(true)
   const bounds = new T.Box3().setFromObject(scene, true)
-  const scale = (id === 'human' ? 1.706 : id === 'spitter' ? 1.84 : 1.75) / (bounds.max.y - bounds.min.y)
-  const data = id === 'human' ? human(scale) : extract(scene, id, scale)
+  const blood = id === 'blood'
+  const palette = blood ? [...keys, 'jaw'] : keys
+  const scale = blood
+    ? 1.61
+    : (id === 'human' ? 1.706 : id === 'spitter' ? 1.84 : 1.75) / (bounds.max.y - bounds.min.y)
+  const data = blood
+    ? { points: bloodBind.map((v) => new V(...v).multiplyScalar(scale)) }
+    : id === 'human'
+      ? human(scale)
+      : extract(scene, id, scale)
   const basis = axes(data.points)
-  for (const j of [10, 16]) data.points[j].y = bounds.min.y * scale + 0.076
+  if (blood) {
+    scene = bloodGeometry(scene, bounds)
+    basis[16].setFromAxisAngle(new V(1, 0, 0), 0.62)
+    basis[7].setFromAxisAngle(new V(1, 0, 0), -0.21)
+    basis[13].setFromAxisAngle(new V(1, 0, 0), -0.18)
+    basis[17].identity()
+  } else for (const j of [10, 16]) data.points[j].y = bounds.min.y * scale + 0.076
 
   if (id === 'human') {
     // Both boots point out in the photographed stride.
@@ -209,7 +266,7 @@ export function prepareSkin(id, { scene, animations }) {
   }
   const inverses = data.points.map((p, i) => new M().compose(p, basis[i], unit).invert())
   const template = new T.Group(),
-    bones = keys.map((k) => {
+    bones = palette.map((k) => {
       const b = new T.Bone()
       b.name = k
       template.add(b)
@@ -219,10 +276,10 @@ export function prepareSkin(id, { scene, animations }) {
   const variants = new Map()
   scene.traverse((o) => {
     if (!o.isMesh) return
-    const g = o.geometry.clone().applyMatrix4(o.matrixWorld),
+    const g = blood ? o.geometry : o.geometry.clone().applyMatrix4(o.matrixWorld),
       p = g.attributes.position
-    const ix = new Uint16Array(4 * p.count),
-      w = new Float32Array(4 * p.count)
+    const ix = blood ? g.attributes.skinIndex.array : new Uint16Array(4 * p.count),
+      w = blood ? g.attributes.skinWeight.array : new Float32Array(4 * p.count)
     const remap = o.skeleton?.bones.map(data.index)
     // Slasher has a 0.01 mesh transform but a compensating inverse bind.
     // Read the evaluated rest shape instead of applying the mesh scale twice.
@@ -233,20 +290,21 @@ export function prepareSkin(id, { scene, animations }) {
         p.setXYZ(i, vertex.x, vertex.y, vertex.z)
       }
     }
-    for (let i = 0; i < p.count; i++) {
-      if (remap)
-        for (let j = 0; j < 4; j++) {
-          ix[i * 4 + j] = remap[g.attributes.skinIndex.getComponent(i, j)]
-          w[i * 4 + j] = g.attributes.skinWeight.getComponent(i, j)
+    if (!blood)
+      for (let i = 0; i < p.count; i++) {
+        if (remap)
+          for (let j = 0; j < 4; j++) {
+            ix[i * 4 + j] = remap[g.attributes.skinIndex.getComponent(i, j)]
+            w[i * 4 + j] = g.attributes.skinWeight.getComponent(i, j)
+          }
+        else {
+          const [a, b, f] = weights(o.material.name, p.getX(i), p.getY(i), p.getZ(i))
+          ix[i * 4] = a
+          ix[i * 4 + 1] = b
+          w[i * 4] = 1 - f
+          w[i * 4 + 1] = f
         }
-      else {
-        const [a, b, f] = weights(o.material.name, p.getX(i), p.getY(i), p.getZ(i))
-        ix[i * 4] = a
-        ix[i * 4 + 1] = b
-        w[i * 4] = 1 - f
-        w[i * 4 + 1] = f
       }
-    }
     if (remap || ['tors', 'pants'].includes(o.material.name)) relax(g, ix, w, remap ? 4 : 3)
     g.scale(scale, scale, scale)
     g.setAttribute('skinIndex', new T.Uint16BufferAttribute(ix, 4))
@@ -254,6 +312,7 @@ export function prepareSkin(id, { scene, animations }) {
     const mesh = new T.SkinnedMesh(g, o.material)
     mesh.bind(skeleton, new M())
     mesh.normalizeSkinWeights()
+    if (blood) prepareCells(g, skeleton)
     mesh.frustumCulled = false
     mesh.receiveShadow = true
     template.add(mesh)
@@ -272,7 +331,7 @@ export function prepareSkin(id, { scene, animations }) {
             mat.side = T.DoubleSide
             mat.color.multiplyScalar(0.93)
           }
-          if (id === 'civilian') mat.color.multiply(new T.Color(0xe7cfbf))
+          if (blood) mat.color.multiplyScalar(1.17)
           if (id === 'reaper') mat.color.multiplyScalar(0.92)
           mat.metalness = 0
           mat.roughness = 0.76 + 0.044 * i
@@ -281,7 +340,7 @@ export function prepareSkin(id, { scene, animations }) {
       )
   })
   const clips = animations.length ? retarget(scene, animations[0], data.joints, basis) : null
-  skins[id] = { template, clips, variants, pool: [] }
+  skins[id] = { template, clips, variants, hull: supportHull(template, inverses, palette), pool: [] }
 }
 
 function createPlayer(source) {
@@ -304,10 +363,7 @@ function createPlayer(source) {
 export function applyClip(a, dt) {
   const r = a.rig,
     m = r.motion
-  // The civilian clip can be layered over our custom street rig.
-  // Preserve the limp and the runner's stronger arm drive.
-  const borrowed = r.model === 'human',
-    src = skins[borrowed ? 'civilian' : r.model]?.clips
+  const src = skins[r.model]?.clips
   if (!src) return
   const c = (r.playback ??= createPlayer(src))
   if (!c.active) {
@@ -328,12 +384,15 @@ export function applyClip(a, dt) {
   c.mixer.update(dt)
   const target = a.dead || a.travel || a.crawler || a.knock || m.action || a.stun ? 0 : 1
   m.clipMix = (m.clipMix ?? target) + (target - (m.clipMix ?? target)) * (1 - Math.exp(-dt * 18))
-  const strength =
-    (borrowed ? (a.type === 'runner' ? 0.17 : 0.39) : 1) * m.clipMix * (0.1 + 0.46 * m.gait) * clamp(m.fore)
+  const strength = m.clipMix * (0.1 + 0.46 * m.gait) * clamp(m.fore)
   for (let i = 0; i < keys.length; i++) {
     const j = (i - 5) % 6
-    const amount = i < 5 ? 0.3 : j < 3 ? 0.85 : 0.32
-    r.bones[keys[i]].quaternion.slerp(c.nodes[i].quaternion, amount * strength)
+    // The authored arm swing contains a straight bind-pose reach. Keep only
+    // the small shoulder twist and hand flutter, never overwrite elbow flex
+    // or move planted feet away from the solved ankle targets.
+    const amount = i < 5 ? 0.3 : j === 0 ? 0.27 : j === 2 ? 0.46 : 0
+    if (amount && strength > 0.001)
+      r.bones[keys[i]].quaternion.slerp(c.nodes[i].quaternion, amount * strength)
   }
 }
 
@@ -355,7 +414,7 @@ function variantIndex(a) {
 }
 export function detachSkin(a, zone, node, parent, distal) {
   const r = a.rig,
-    s = skins[r.model] ?? skins.human ?? skins.civilian
+    s = skins[r.model] ?? skins.human
   if (!s) return
   const local = node.matrixWorld.clone().invert()
   let diameter = 0
@@ -398,7 +457,7 @@ export class SkinPool {
   }
   show(a, d) {
     const r = a.rig,
-      s = skins[r.model] ?? skins.human ?? skins.civilian
+      s = skins[r.model] ?? skins.human
     if (!s) return
     let v = this.used.get(r)
     if (!v) {
@@ -412,7 +471,7 @@ export class SkinPool {
         if (o.isSkinnedMesh) v.parts[j++].material = s.variants.get(o.material)[variant]
     }
     v.frame = this.frame
-    for (const o of v.parts) o.castShadow = d < 10 && !a.dead && r.model !== 'civilian'
+    for (const o of v.parts) o.castShadow = d < 10 && !a.dead && r.model !== 'blood'
     const mask = missingMask(a.missing, r.distal)
     if (mask !== v.mask) {
       v.mask = mask
@@ -425,7 +484,7 @@ export class SkinPool {
         mesh.visible = mesh.geometry.index.count > 0
       }
     }
-    for (let i = 0; i < keys.length; i++) v.bones[i].matrixWorld.copy(r.bones[keys[i]].matrixWorld)
+    for (const bone of v.bones) bone.matrixWorld.copy(r.bones[bone.name].matrixWorld)
     return v
   }
   finish() {

@@ -7,7 +7,7 @@ import { buildTowns, stations } from '../src/world/buildings.js'
 import { materials } from '../src/core/assets.js'
 import { Loot } from '../src/inventory/loot.js'
 import { searchCorpse } from '../src/inventory/index.js'
-import { Population, spawn, inView } from '../src/ai/population.js'
+import { Population, spawn } from '../src/ai/population.js'
 import { AI, label } from '../src/ai/index.js'
 import { state } from '../src/core/state.js'
 import { clearAt, floorAt, V } from '../src/combat/queries.js'
@@ -91,7 +91,25 @@ test('no furniture intersections with placed models or closed storage', () => {
   }
   assert.equal(found.length, 0, JSON.stringify(found.slice(0, 8)))
 })
-test('rare elite respects view and cap, pursues, leaps, uses both claw variants and drops valuables once', () => {
+test('only one blood monster can roam at once and it appears in daylight and at night', () => {
+  const pop = new Population(b)
+  const t = towns[0]
+  for (const night of [0, 1]) {
+    let total = 0
+    for (let wave = 0; wave < 10; wave++) {
+      const live = []
+      for (let j = 0; j < 40; j++) {
+        const actor = pop.place({ ...p, x: t.x, y: t.h, z: t.z }, night, live.length, live)
+        if (actor) live.push(actor)
+      }
+      const heavy = live.filter((a) => a.type === 'blood')
+      assert.ok(heavy.length <= 1)
+      total += heavy.length
+    }
+    assert.ok(total > 0)
+  }
+})
+test('rare elite respects minimum distance and cap, pursues, leaps, uses both claw variants and drops valuables once', () => {
   const pop = new Population(b),
     t = towns[2]
   const q = { ...p, x: t.x, y: t.h, z: t.z, yaw: 0, pitch: 0 }
@@ -105,7 +123,7 @@ test('rare elite respects view and cap, pursues, leaps, uses both claw variants 
         live.push(a)
         if (a.type === 'reaper') {
           count++
-          assert.ok(!inView(q, a.x, a.z, null, a.y))
+          assert.ok(Math.hypot(q.x - a.x, q.z - a.z) >= 15)
           assert.ok(!a.police && a.max > spawn('walker', 0, 0, 0, 22, false, night).max)
         }
       }

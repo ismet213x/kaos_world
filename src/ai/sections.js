@@ -5,7 +5,7 @@ import * as T from 'three'
 // Same palette order as the GLB retargeter. Group the weights of a whole
 // limb before deciding ownership, so elbows and knees stay connected.
 const zones = ['torso', 'head', 'leftArm', 'leftLeg', 'rightArm', 'rightLeg', 'gut']
-const group = [6, 6, 0, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5]
+const group = [6, 6, 0, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 1]
 const cache = new WeakMap()
 function inSection(face, id) {
   return face === id || (id >= 2 && id <= 5 && face === id + 5)
@@ -70,6 +70,69 @@ export function remaining(g, mask) {
   return part
 }
 
+// Broad phase for the heavy scan. A skinned vertex is a weighted average
+// of its bone transforms, so the union of each cell's transformed boxes
+// contains the posed triangles even when the elbow or jaw bends.
+const cells = new WeakMap()
+const point = new T.Vector3(),
+  corner = new T.Box3(),
+  bounds = new T.Box3()
+const a0 = new T.Vector3(),
+  a1 = new T.Vector3(),
+  a2 = new T.Vector3()
+export function prepareCells(g, skeleton) {
+  if (cells.has(g)) return cells.get(g)
+  const map = new Map(),
+    ix = g.index.array
+  const { position, skinIndex, skinWeight } = g.attributes
+  for (let j = 0; j < ix.length; j += 3) {
+    point.fromBufferAttribute(position, ix[j])
+    const key = Math.floor(point.x * 7) * 4096 + Math.floor(point.y * 7) * 64 + Math.floor(point.z * 7)
+    let cell = map.get(key)
+    if (!cell) {
+      cell = { faces: [], bones: new Map() }
+      map.set(key, cell)
+    }
+    cell.faces.push(j)
+    for (let k = j; k < j + 3; k++) {
+      const id = ix[k]
+      for (let q = 0; q < 4; q++) {
+        if (!skinWeight.getComponent(id, q)) continue
+        const bone = skinIndex.getComponent(id, q)
+        let box = cell.bones.get(bone)
+        if (!box) cell.bones.set(bone, (box = new T.Box3()))
+        box.expandByPoint(point.fromBufferAttribute(position, id).applyMatrix4(skeleton.boneInverses[bone]))
+      }
+    }
+  }
+  const list = Array.from(map.values())
+  cells.set(g, list)
+  partition(g)
+  return list
+}
+function castCells(mesh) {
+  const g = mesh.geometry,
+    ix = g.index.array
+  let limit = ray.far,
+    best
+  for (const cell of prepareCells(g, mesh.skeleton)) {
+    bounds.makeEmpty()
+    for (const [i, box] of cell.bones)
+      bounds.union(corner.copy(box).applyMatrix4(mesh.skeleton.bones[i].matrixWorld))
+    if (!ray.ray.intersectsBox(bounds)) continue
+    for (const j of cell.faces) {
+      mesh.getVertexPosition(ix[j], a0)
+      mesh.getVertexPosition(ix[j + 1], a1)
+      mesh.getVertexPosition(ix[j + 2], a2)
+      if (!ray.ray.intersectTriangle(a0, a1, a2, false, point)) continue
+      const d = point.distanceTo(ray.ray.origin)
+      if (d >= limit) continue
+      limit = d
+      best = { distance: d, point: point.clone(), faceIndex: j / 3 }
+    }
+  }
+  if (best) hits.push(best)
+}
 const ray = new T.Raycaster(),
   hits = []
 export function skinHit(a, instance, origin, direction, limit) {
@@ -83,7 +146,8 @@ export function skinHit(a, instance, origin, direction, limit) {
     mesh.boundingSphere.center.set(a.x, a.y + 0.8, a.z)
     mesh.boundingSphere.radius = 2.8
     hits.length = 0
-    mesh.raycast(ray, hits)
+    if (a.type === 'blood') castCells(mesh)
+    else mesh.raycast(ray, hits)
     for (const h of hits) {
       if (h.distance >= ray.far) continue
       ray.far = h.distance

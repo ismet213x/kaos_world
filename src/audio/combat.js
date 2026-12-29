@@ -1,5 +1,16 @@
 import { state } from '../core/state.js'
 const samples = {
+  nock: [1460, 0.13, 0.42, 318, 172],
+  looseArrow: [2700, 0.35, 0.21, 234, 79],
+  arrowHit: [630, 0.36, 0.19, 149, 56],
+  arrowWood: [1690, 0.26, 0.15, 346, 146],
+  shotgun: [5350, 1.22, 0.2, 136, 35],
+  reward: [960, 0.23, 0.52, 276, 488],
+  lord: [160, 0.96, 2.3, 138, 32],
+  plague: [970, 0.65, 1.89, 287, 54],
+  shatter: [680, 0.88, 1.46, 123, 24],
+  pulse: [130, 0.51, 0.34, 78, 35],
+  wake: [1350, 0.35, 2.2, 89, 267],
   sunset: [1400, 0.08, 1.1, 730, 716],
   grip: [780, 0.4, 0.16, 170, 66],
   creak: [1160, 0.16, 0.29, 245, 151],
@@ -44,7 +55,7 @@ export function combatSound(engine, id) {
   if (!spec) return false
   const [freq, gain, d, pitch, end] = spec,
     c = engine.ctx
-  const voice = ['reaper', 'walker', 'runner', 'spitter', 'swell'].includes(id)
+  const voice = ['reaper', 'walker', 'runner', 'spitter', 'swell', 'lord', 'plague'].includes(id)
   const volume = voice ? 1 + state.night * 0.62 : 1
   const { f } = engine.noise(freq, gain * volume, d, voice ? 'bandpass' : 'lowpass')
   f.frequency.exponentialRampToValueAtTime(id === 'swell' ? 2400 : freq * 0.31, c.currentTime + d)
@@ -55,6 +66,36 @@ export function combatSound(engine, id) {
   }
   if (['break', 'slice', 'acid', 'critical', 'swell'].includes(id)) {
     for (let i = 1; i <= 4; i++) engine.tone(143 + i * 37, 74 + i * 4, 0.056 * i, 0.047)
+  }
+  if (id === 'looseArrow') {
+    engine.tone(426, 214, 0.14, 0.059)
+    const wind = engine.noise(4200, 0.12, 0.48, 'bandpass')
+    wind.f.frequency.exponentialRampToValueAtTime(610, c.currentTime + 0.42)
+  }
+  if (id === 'shotgun') {
+    engine.noise(1180, 1.22, .5)
+    engine.noise(3650,.55,.113)
+    engine.tone(94, 36, 0.88, 0.61)
+    engine.tone(161, 61, 0.51, 0.23)
+    // Low, delayed reflections decay after the initial crack.
+    for (const [delay, level] of [
+      [0.075, 0.58],
+      [0.167, 0.39],
+      [0.32, 0.21],
+    ]) {
+      const t = c.currentTime + delay,
+        src = c.createBufferSource(),
+        lp = c.createBiquadFilter(),
+        g = c.createGain()
+      src.buffer = engine.buffer
+      lp.frequency.setValueAtTime(1290, t)
+      lp.frequency.exponentialRampToValueAtTime(190, t + 0.76)
+      g.gain.setValueAtTime(level, t)
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.42)
+      src.connect(lp).connect(g).connect(engine.master)
+      src.start(t, delay)
+      src.stop(t + 1.42)
+    }
   }
   if (id === 'shot') {
     engine.noise(425, 0.86, 0.63)

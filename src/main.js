@@ -1,3 +1,5 @@
+import { loadCast } from './encounters/cast.js'
+import './encounters/encounters.css'
 import { release } from './parkour/hang.js'
 import './ui/style.css'
 import { createRenderer } from './core/renderer.js'
@@ -7,7 +9,6 @@ import { mix } from './core/config.js'
 import { Input, lockMouse } from './core/input.js'
 import { loop } from './core/loop.js'
 import { weather } from './world/weather.js'
-import { region } from './world/region.js'
 import { Controller, streetStart } from './player/controller.js'
 import { AudioEngine } from './audio/audio.js'
 import { bind, el, prepare, hud } from './ui/ui.js'
@@ -21,8 +22,12 @@ prepare()
 async function init() {
   const view = createRenderer(),
     { renderer, camera, scene } = view
-  await Promise.all([
+  const [{ Encounters }, { Rescue }, { region }] = await Promise.all([
+    import('./encounters/encounters.js'),
+    import('./encounters/rescue.js'),
+    import('./world/region.js'),
     document.fonts.ready,
+    loadCast(),
     loadAssets((f) => el('play').style.setProperty('--progress', f * 100 + '%')),
   ])
   const world = region(scene),
@@ -31,6 +36,8 @@ async function init() {
     audio = new AudioEngine()
   const input = new Input(p, (next) => mode(next))
   const combat = new Combat({ player: p, world, camera, scene, input })
+  const encounters = new Encounters(combat, scene)
+  const rescue = new Rescue(view)
   const setMode = bind(p, input, combat)
   const inventory = inventoryUI(combat, play)
   function mode(next) {
@@ -58,24 +65,46 @@ async function init() {
     }
   }
   document.addEventListener('pointerlockchange', () => {
-    if (document.pointerLockElement) mode('play')
+    if (document.pointerLockElement && state.mode !== 'cinematic') mode('play')
   })
   el('play').onclick = el('continue').onclick = play
-  el('again').onclick = el('restart').onclick = () => {
-    resetClock()
+  function respawn(rescued = false) {
+    const boosted = !!p.savedHealth,
+      flying = p.flying
+    encounters.reset(!rescued)
+    if (!rescued) resetClock()
     world.rebound(1)
     p.spawn = streetStart(world.space, p.spawn)
     eyeHeight = p.spawn.y + 1.62
     input.look.zoomScale = 1
     camera.fov = 74
     p.reset()
+    if (boosted) {
+      p.savedHealth = { health: p.health, maxHealth: p.maxHealth }
+      p.health = p.maxHealth = 1000
+    }
+    if (flying) p.toggleFlight()
     snapshot()
-    combat.reset()
-    play()
+    if (rescued) {
+      combat.ai.reset()
+      combat.arrows.clear()
+      combat.fx.clear()
+      combat.model.reset()
+      combat.reload = combat.zoom = combat.recoil = combat.hitstop = combat.mist = 0
+      combat.lootWorld.stopFocus()
+      combat.say('Kızılvadi · Yeniden ayaktasın', 3)
+      mode(document.pointerLockElement ? 'play' : 'pause')
+    } else {
+      combat.reset()
+      play()
+    }
   }
-  if (import.meta.env.DEV) window.kaos = { combat, world, p, state, view, input, mode }
+  el('again').onclick = el('restart').onclick = () => respawn()
+  if (import.meta.env.DEV) window.kaos = { combat, world, p, state, view, input, mode, encounters, rescue }
   let first = true,
-    eyeHeight = p.y + p.eye
+    eyeHeight = p.y + p.eye,
+    walkBlend = 0,
+    jumpBlend = 0
   const prev = {}
   function snapshot() {
     prev.x = p.x
@@ -101,11 +130,28 @@ async function init() {
         if (combat.hitstop <= 0) p.tick(dt, input)
         combat.tick(dt)
         if (combat.hitstop <= 0) world.updateDoors(dt, p)
-        if (p.health <= 0) mode('death')
+        if (p.health <= 0) {
+          const b = encounters.active
+          if (b && !b.dead && b.actor.root.visible) {
+            mode('cinematic')
+            p.light = false
+            combat.ai.batch.begin(camera)
+            combat.ai.batch.finish()
+            combat.ai.skins.begin()
+            combat.ai.skins.finish()
+            rescue.begin(b, p)
+          } else mode('death')
+        }
       }
     },
     (dt, alpha) => {
-      view.adapt(dt, state.mode === 'play')
+      view.adapt(dt, state.mode === 'play' || state.mode === 'cinematic')
+      if (state.mode === 'cinematic') {
+        state.elapsed += dt
+        audio.tick(100, dt)
+        if (rescue.render(dt, world, atmosphere, p)) respawn(true)
+        return
+      }
       if (state.mode === 'menu' || state.mode === 'play') state.elapsed += dt
       if (state.mode === 'menu') {
         const t = state.elapsed
@@ -122,15 +168,21 @@ async function init() {
           Math.abs(prev.x - p.x) + Math.abs(prev.y - p.y) + Math.abs(prev.z - p.z) > 2
         )
           alpha = 1
-        const walk = p.ground && !p.slide ? Math.sin(mix(prev.walk, p.walk, alpha)) * 0.038 : 0
-        const jump = p.jumped ? Math.sin(Math.PI * Math.min(1, p.airTime / 0.69)) : 0
-        const compress = Math.sin(Math.PI * p.landing)
+        const follow = 1 - Math.exp(-dt * 19)
+        walkBlend = mix(walkBlend, p.ground && !p.slide ? Math.min(1, Math.hypot(p.vx, p.vz) / 4) : 0, follow)
+        jumpBlend = mix(jumpBlend, p.jumped ? Math.sin(Math.PI * Math.min(1, p.airTime / 0.69)) : 0, follow)
+        const walk = Math.sin(2 * mix(prev.walk, p.walk, alpha)) * walkBlend * (p.sprint ? 0.031 : 0.018)
+        const jump = jumpBlend
+        const compress = p.landing * Math.sin(Math.PI * p.landingTime)
         const point = mix(prev.y + prev.eye, p.y + p.eye, alpha) + walk - 0.098 * compress + 0.035 * jump
         eyeHeight =
-          Math.abs(point - eyeHeight) > 0.48 || !p.ground
+          Math.abs(point - eyeHeight) > 0.48 || !p.ground || p.onTerrain
             ? point
             : mix(eyeHeight, point, 1 - Math.exp(-dt * 20))
         camera.position.set(mix(prev.x, p.x, alpha), eyeHeight, mix(prev.z, p.z, alpha))
+        const sway = Math.sin(mix(prev.walk, p.walk, alpha)) * walkBlend * 0.018 * (1 - combat.zoom)
+        camera.position.x += Math.cos(p.yaw) * sway
+        camera.position.z -= Math.sin(p.yaw) * sway
         const roll = Math.sin((Math.PI * p.rolling) / 0.49)
         const shake = combat.shake * 0.066
         const impact = combat.ai.shake ** 2
@@ -141,25 +193,37 @@ async function init() {
         const dip = combat.search ? 0.032 * Math.sin((Math.PI * combat.search) / 1.2) : 0
         // Keep impact feedback around the sight line so it cannot steer the mouse.
         camera.rotation.set(
-          p.pitch + impact * 0.32 * Math.cos(jitter) -
+          p.pitch +
+            impact * 0.32 * Math.cos(jitter) -
             (p.mantle?.bar?.action ? 0.127 * Math.sin((Math.PI * p.mantle.t) / p.mantle.time) : 0) -
             roll * 0.44 +
-            combat.recoil * 0.028 -
+            combat.recoil * (combat.shotgun ? 0.053 : 0.028) -
             dip +
             Math.abs(kick) * 0.009,
           p.yaw + kick * 0.009,
-          kick * (punch?.combo >= 2 ? 0.044 : 0.022) +
+          sway * 0.28 +
+            (combat.attack && !punch
+              ? 0.035 *
+                Math.sin((2 * Math.PI * combat.attack.t) / combat.attack.duration) *
+                (combat.attack.combo === 1 ? -1 : 1)
+              : 0) +
+            kick * (punch?.combo >= 2 ? 0.044 : 0.022) +
             roll * 0.31 -
             p.slide * 0.115 +
             jump * 0.019 +
-            shake * Math.sin(combat.time * 51) + impact * 0.62 * Math.sin(jitter * 0.73),
+            shake * Math.sin(combat.time * 51) +
+            impact * 0.62 * Math.sin(jitter * 0.73),
           'YXZ',
         )
         const baseFov =
           (p.leap ? 74 + 6.4 * Math.exp(-p.leap.time * 3.2) : p.sprint ? 82 : 74) +
           combat.severKick * 17 +
           (punch?.combo === 3 ? Math.abs(kick) * 2.5 : 0)
-        camera.fov = mix(camera.fov, mix(baseFov, 47, combat.zoom), 1 - Math.exp(-dt * 19))
+        camera.fov = mix(
+          camera.fov,
+          mix(baseFov, combat.shotgun ? 59 : combat.bow ? 52 : 47, combat.zoom),
+          1 - Math.exp(-dt * 19),
+        )
         input.look.updateZoom(camera.fov, combat.zoom > 0)
         if (state.mode === 'play') {
           hud(p, combat.prompt)
@@ -168,7 +232,7 @@ async function init() {
       }
       camera.updateProjectionMatrix()
       if (state.mode === 'play') world.rebound(dt)
-      world.cull(camera.position.x, camera.position.z)
+      world.cull(camera.position.x, camera.position.z, camera)
       const d = atmosphere(dt, p)
       audio.tick(d, dt)
       if (state.mode !== 'menu') combat.ai.draw()
@@ -182,6 +246,7 @@ async function init() {
     },
     (elapsed) => {
       if (state.mode !== 'play') return
+      encounters.advance(elapsed)
       input.look.flush(p)
       camera.rotation.set(p.pitch, p.yaw, 0, 'YXZ')
       if (advanceClock(elapsed)) combat.say('Güneş batıyor — gece yaklaşıyor…', 5)

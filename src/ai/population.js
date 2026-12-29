@@ -1,4 +1,4 @@
-import { containerAnchors, towns, police, random } from '../core/config.js'
+import { arenaRadius, lairs, containerAnchors, towns, police, random } from '../core/config.js'
 import { nearRoad, getTerrainHeight as H } from '../world/terrain.js'
 import { safeAt, clearAt, floorAt, V } from '../combat/queries.js'
 import { makeRig, pose } from './rig.js'
@@ -7,7 +7,7 @@ export function district(p) {
   const station = police.find((a) => Math.hypot(p.x - a.x, p.z - a.z) < 54)
   const town = towns.find((a) => Math.hypot(p.x - a.x, p.z - a.z) < 88)
   const poi = station || town
-  return { poi, density: station ? 0.85 : town ? 1 : nearRoad(p.x, p.z) < 12 ? 0.29 : 0.21 }
+  return { poi, density: station ? 0.32 : town ? 1 : nearRoad(p.x, p.z) < 12 ? 0.29 : 0.21 }
 }
 function weights(night) {
   return [0.7 - 0.15 * night, 0.22 + 0.1 * night, 0.08 + 0.05 * night]
@@ -42,6 +42,9 @@ export function spawn(type, x, y, z, seed = 221, uniform = false, night = 0, reu
     time: rng() * 10,
     phase: rng() * 6,
     alert: 0,
+    roar: 0,
+    rallied: false,
+    roarCooldown: 0,
     aggro: 0,
     dead: false,
     pendingPool: false,
@@ -71,13 +74,13 @@ export function spawn(type, x, y, z, seed = 221, uniform = false, night = 0, reu
       rightLeg: 100,
     },
   })
+  if (type === 'blood') for (const key of Object.keys(a.integrityBase)) a.integrityBase[key] *= 2.55
   a.limbIntegrity = { ...a.integrityBase }
   a.health = a.max = maxHealth(a, night)
   pose(a, 0, night)
   return a
 }
-// Enclose the whole view (including sprint FOV, roll, tall enemies and a turning margin).
-// Using a horizontal exclusion sector also protects the first tick before the menu camera resets.
+// Conservative visibility check for drawing and despawning only.
 export function inView(p, x, z, camera, y = p.y) {
   const dx = x - p.x,
     dz = z - p.z,
@@ -100,14 +103,21 @@ export function inView(p, x, z, camera, y = p.y) {
 export class Population {
   rng = random(796)
   spare = []
+  stations = new Map()
+  stationKill(actor, time) {
+    const { poi } = district(actor)
+    if (poi?.zoneType === 'police') this.stations.set(poi, { next: time + 120, reinforcing: true })
+  }
   constructor(world, camera) {
     this.camera = camera
     this.world = world
   }
-  place(p, night, i, live) {
+  place(p, night, i, live, time = 0) {
     const { poi } = district(p),
       r = this.rng,
       station = poi?.zoneType === 'police'
+    const gate = station && this.stations.get(poi)
+    if (gate && time < gate.next) return
     const homes = this.world.buildings.filter((a) => Math.hypot(a.x - p.x, a.z - p.z) < 84)
     const space = this.world.space
     for (let tries = 0; tries < 38; tries++) {
@@ -115,7 +125,14 @@ export class Population {
         z,
         y,
         inside = false
-      if (station && r() < 0.79) {
+      if (gate?.reinforcing) {
+        // Reinforcements approach on foot from beyond the police yard.
+        const angle = r() * Math.PI * 2
+        x = poi.x + Math.cos(angle) * 35
+        z = poi.z + Math.sin(angle) * 35
+        y = H(x, z)
+        if (Math.hypot(x - p.x, z - p.z) < 24) continue
+      } else if (station && r() < 0.79) {
         inside = r() < 0.48
         x = poi.x + (r() - 0.5) * (inside ? 24 : 32)
         z = poi.z + (inside ? r() * 13 - 6 : 10 + r() * 6)
@@ -128,12 +145,14 @@ export class Population {
         y = inside ? h.y : h.top
       } else {
         const angle = r() * 6.28,
-          d = 10 + r() * (poi ? 59 : 119)
+          d = 10 + r() * (poi ? 59 : 92)
         x = p.x + d * Math.cos(angle)
         z = p.z + d * Math.sin(angle)
         y = H(x, z)
       }
       if (
+        lairs.some((s) => Math.hypot(x - s.x, z - s.z) <= arenaRadius) ||
+        (!station && police.some((s) => Math.hypot(x - s.x, z - s.z) < 54)) ||
         Math.max(Math.abs(x), Math.abs(z)) > 740 ||
         Math.hypot(x - p.x, z - p.z) < (station ? 10 : 15) ||
         live.some((a) => Math.hypot(a.x - x, a.z - z) < 1.8)
@@ -142,7 +161,6 @@ export class Population {
       const near = space.nearby(x, z, 1)
       y = floorAt(space, x, y + 0.31, z, 0.28, near)
       if (
-        inView(p, x, z, this.camera, y) ||
         !clearAt(near, x, y, z, 2, 0.4) ||
         safeAt({ x, y, z }) ||
         H(x + 0.4, z) > y + 0.3 ||
@@ -172,16 +190,34 @@ export class Population {
         )
           type = 'reaper'
       }
+      // One roaming heavy at most. Only place it on open ground outside
+      // encounter guards, rooms, safe zones and the player's immediate reach.
+      if (
+        type === 'walker' &&
+        !station &&
+        !inside &&
+        y - H(x, z) < 0.45 &&
+        Math.hypot(x - p.x, z - p.z) > 24 &&
+        !live.some((a) => a.type === 'blood') &&
+        clearAt(near, x, y, z, 2.68, 0.6) &&
+        r() < 0.032 + 0.018 * night
+      )
+        type = 'blood'
       const a = spawn(
         type,
         x,
         y,
         z,
         Math.floor(r() * 1e8),
-        station && Math.hypot(x - poi.x, z - poi.z) < 28 && type !== 'spitter',
+        station && (gate?.reinforcing || Math.hypot(x - poi.x, z - poi.z) < 28) && type !== 'spitter',
         night,
         this.spare.pop(),
       )
+      if (station)
+        this.stations.set(poi, {
+          next: time + (gate?.reinforcing ? 20 : 1.5),
+          reinforcing: !!gate?.reinforcing,
+        })
       a.sleeping = inside
       a.think = r() * 0.17
       return a

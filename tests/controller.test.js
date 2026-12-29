@@ -24,6 +24,53 @@ function run(p, frames, keys = '', press = '') {
   }
   return p
 }
+test('sprint jumps keep momentum uphill and land safely downhill across grades', () => {
+  for (const [x, z] of [
+    [-10, -580],
+    [-205, -85],
+    [-120, 315],
+    [185, -260],
+    [445, 605],
+    [550, -520],
+    [555, 210],
+    [655, 75],
+  ]) {
+    for (const sign of [-1, 1]) {
+      const p = player(x, H(x, z), z, new Space())
+      p.yaw = (-sign * Math.PI) / 2
+      p.vx = sign * 8.35
+      let t = 0,
+        peak = 0
+      const input = { take: (k) => k === 'Space' && !t, down: (k) => k === 'KeyW' || k === 'ShiftLeft' }
+      do {
+        p.tick(1 / 120, input)
+        t += 1 / 120
+        const clearance = p.y - H(p.x, p.z)
+        assert.ok(clearance >= -1e-6 && sign * p.vx > 3)
+        peak = Math.max(peak, clearance)
+      } while (!p.ground && t < 1.1)
+      assert.ok(p.ground && t > 0.34 && t < 1.05 && peak > 0.3 && peak < 2.1)
+      assert.equal(p.health, 100)
+      assert.equal(p.vy, 0)
+    }
+  }
+})
+test('diagonal hillside traversal stays above ground even at long timesteps', () => {
+  for (const dt of [1 / 120, 1 / 30, 0.05]) {
+    const p = player(-120, H(-120, 315), 315, new Space())
+    p.yaw = Math.PI / 2
+    const keys = new Set(['KeyW', 'KeyD', 'ShiftLeft'])
+    const input = { take: (k) => k === 'Space' && !frame, down: (k) => keys.has(k) }
+    let frame = 0
+    for (; frame < 1.3 / dt; frame++) {
+      p.tick(dt, input)
+      assert.ok(p.y >= H(p.x, p.z) - 1e-6)
+      if (!frame) assert.ok(!p.ground)
+    }
+    assert.ok(p.ground && p.x < -124 && Math.abs(p.z - 315) > 4)
+    assert.equal(p.health, 100)
+  }
+})
 test('three towns, three secured stations and tagged anchors', () => {
   assert.equal(homes.length, 56)
   assert.equal(safeZones.length, 3)
@@ -53,11 +100,19 @@ test('no mid-air jump, no climbing by falling', () => {
   run(p, 105)
   assert.equal(p.y, 10)
 })
+test('stamina resets to 140 and regenerates 16.8 per second', () => {
+  const p = player(0, 10, 0, new Space())
+  p.stamina = 100
+  run(p, 120)
+  assert.ok(Math.abs(p.stamina - 116.8) < 0.001)
+  p.reset()
+  assert.equal(p.stamina, 140)
+})
 test('slide, stamina, roll and fall damage', () => {
   const s = new Space(),
     p = player(0, 10, 0, s)
   run(p, 80, 'KeyW ShiftLeft')
-  assert.ok(p.stamina < 100)
+  assert.ok(p.stamina < 140 && p.stamina > 134)
   run(p, 5, 'KeyC', 'KeyC')
   assert.ok(p.slide > 0)
   const a = player(0, 20, 0, s),

@@ -60,6 +60,10 @@ function house(b, p, x, z, floors, industrial = false, camp = false) {
   const grain = Math.abs(Math.round(x * 7 + z * 11))
   const building = { name: p.name, x, y, z, top, floors, industrial }
   b.range = 160
+  for (const s of [-1, 1]) {
+    b.box('cement', x + s * 6.018, y - 0.56, z, 0.09, 0.55, 12.11, 0x897e70, false)
+    b.box('cement', x, y - 0.56, z + s * 6.018, 11.94, 0.55, 0.09, 0x918577, false)
+  }
   b.box('cement', x, y - 2.1, z, 12, 1.89, 12, 0x807c72)
   b.box(
     industrial ? 'cement' : 'wood',
@@ -204,15 +208,26 @@ function house(b, p, x, z, floors, industrial = false, camp = false) {
   b.prop('crate', x + 3, top, z - 2.95, 1.05, 0.82, 0.94)
   b.anchor(x + 3, top + 0.82, z - 2.95, zone, 'roof', 'reward', route ? 4 : 2, { route })
   if (route) {
-    b.box('glow', x + 3, top + 0.826, z - 2.95, 0.97, 0.025, 0.09, paint, false)
     // A short windbreak conceals the sentry from the marked roof approach.
     b.box('wood', x + 1.68, top, z - 1.98, 1.49, 2.2, 0.12, 0x73604b)
     b.box('plain', x + 1.68, top + 1.57, z - 1.91, 1.44, 0.09, 0.024, paint, false)
-    b.sign('TEHLİKE  /  İKMAL', x + 3, top + 0.56, z - 2.46, 1, 0.21, 0, '#97331b')
+    b.sign('TEHLİKE  /  İKMAL', x + 1.68, top + 1.33, z - 1.907, 1, 0.21, 0, '#79382e')
   }
   if (!industrial && zone === 'town' && floors >= 3 && !camp && x > p.x) {
     b.box('metal', x + 2.03, top - FLOOR, z + 4.98, 0.95, 1, 0.84, 0x383838)
-    b.box('plain', x + 2.03, top - FLOOR + 0.43, z + 5.41, 0.22, 0.18, 0.04, paint, false)
+    b.instance(
+      'tube',
+      'hardware',
+      x + 2.31,
+      top - FLOOR + 0.53,
+      z + 5.426,
+      0.113,
+      0.05,
+      0.113,
+      0x575349,
+      0,
+      Math.PI / 2,
+    )
     b.anchor(x + 2.03, top - FLOOR + 1, z + 4.98, zone, 'bedroom', 'safe', 4)
   }
   b.box('metal', x + 4.61, top, z - 3.22, 1.54, 0.94, 1.41, 0x999181)
@@ -321,7 +336,6 @@ export function buildTowns(b) {
           ['box', 0.55, 1.57, 0.92],
         ]) {
           b.prop(id, X + q, Y, Z, w, h, 1)
-          b.box('plain', X + q, Y + h, Z, w * 0.47, 0.018, 0.15, paint, false)
           b.anchor(X + q, Y + h, Z, 'town', 'street', id)
         }
       }

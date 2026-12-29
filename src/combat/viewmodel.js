@@ -1,15 +1,18 @@
+import { carryMotion, handMotion } from '../animation/secondary.js'
+import { rack as pumpCurve, shellTime } from './shotgun.js'
 import { hangPose } from '../parkour/hands.js'
 import { state } from '../core/state.js'
 import { guardPose } from './fists.js'
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { weapons } from '../core/assets.js'
-import { clamp, mix } from '../core/config.js'
+import { clamp, mix, smooth } from '../core/config.js'
 import { surface } from '../ai/surfaces.js'
 import { sculpt } from '../ai/sculpt.js'
 import { joint } from '../ai/shapes.js'
 import { V } from './queries.js'
-import { arsenal, swing } from './weapons.js'
+import { flexBow } from './rangedModels.js'
+import { weaponSlots, swing } from './weapons.js'
 const rounded = new RoundedBoxGeometry(1, 1, 1, 3, 0.375),
   ball = new T.SphereGeometry(0.5, 15, 10),
   taper = new T.CylinderGeometry(0.46, 0.54, 1, 14)
@@ -127,6 +130,10 @@ function weaponModel(parent, w, index, mt) {
   const group = joint(parent),
     model = weapons[w.id]
   const dirt = { value: 0 }
+  if (index > 4) {
+    if (model) group.add(model.clone())
+    return { group, dirt }
+  }
   if (model) {
     group.add(model)
     if (index === 3) model.rotation.y = Math.PI / 2
@@ -182,15 +189,50 @@ export class ViewModel {
     this.mt = mt
     Object.assign(mt.blood, { ...surface('pool'), transparent: true, depthWrite: false, opacity: 0.75 })
     this.grip = joint(this.scene)
-    this.models = arsenal.map((w, i) => weaponModel(this.grip, w, i, mt))
+    this.models = weaponSlots.map((w, i) => w && weaponModel(this.grip, w, i, mt))
+    this.pump = this.models[6].group.getObjectByName('pump')
+    this.pumpRest = this.pump?.position.z || 0
+    this.shell = piece(this.grip, taper, finish(0x8b3825), 0, 0, 0, 0.024, 0.065, 0.024)
+    piece(this.shell, taper, finish(0xc8a465), 0, -0.45, 0, 1.07, 0.18, 1.07)
+    this.nocked = weapons.arrow?.clone() ?? new T.Group()
+    this.models[5].group.add(this.nocked)
     this.arms = [arm(this.scene, this.grip, 1, mt), arm(this.scene, this.grip, -1, mt)]
     this.slide = weapons.pistol?.getObjectByName('service_pistol_slide_a')
     this.mag = weapons.pistol?.getObjectByName('service_pistol_magazine_loaded')
     this.muzzle = joint(this.grip, 0, 0.061, -0.174)
-    const shine = new T.MeshBasicMaterial({ color: 0xffc454, toneMapped: false })
-    for (let i = 0; i < 7; i++) {
-      const spike = piece(this.muzzle, ball, shine, 0, 0, -0.029, 0.015, 0.137, 0.063)
-      spike.rotation.z = i * 0.449
+    const pixels = new Uint8Array(64 * 64 * 4)
+    for (let i = 0; i < 4096; i++) {
+      const x = ((i % 64) - 31.5) / 32,
+        y = (Math.floor(i / 64) - 31.5) / 32
+      const a = Math.atan2(y, x)
+      const r = Math.hypot(x, y) * (1 + 0.19 * Math.sin(5 * a) + 0.08 * Math.sin(13 * a))
+      pixels.set(
+        [
+          255,
+          160 + 95 * clamp(1 - 3 * r),
+          54 + 191 * clamp(1 - 3 * r),
+          255 * (1 - smooth(r)) * Math.exp(-2.9 * r),
+        ],
+        4 * i,
+      )
+    }
+    const flashMap = new T.DataTexture(pixels, 64, 64)
+    flashMap.magFilter = T.LinearFilter
+    flashMap.needsUpdate = true
+    this.flares = []
+    for (let i = 0; i < 3; i++) {
+      const flame = new T.Sprite(
+        new T.SpriteMaterial({
+          map: flashMap,
+          blending: T.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      )
+      flame.position.z = -0.013 - 0.049 * i
+      flame.scale.set(0.26 - 0.047 * i, 0.21 - 0.048 * i, 1)
+      this.flares.push(flame)
+      this.muzzle.add(flame)
     }
     this.fill = new T.HemisphereLight(0xe8eeff, 0xb08a69, 2)
     this.key = new T.DirectionalLight(0xffd09c, 3)
@@ -206,6 +248,7 @@ export class ViewModel {
     this.land = 0
   }
   reset() {
+    this.inertia = null
     this.sway.set(0, 0, 0)
     this.lastYaw =
       this.lastPitch =
@@ -216,7 +259,7 @@ export class ViewModel {
       this.block =
       this.airPose =
         0
-    this.air = false
+    this.walkBlend = this.airVelocity = this.jumpPose = 0
     this.raise = 1
   }
   update(dt, p, c, n, world, camera) {
@@ -225,24 +268,48 @@ export class ViewModel {
     this.wasGripping = gripping
     const k = 1 - Math.exp(-dt * 14),
       i = c.slot,
-      gun = i === 3,
+      gun = i === 3 || c.shotgun,
       heavy = i === 1 || i === 2
     const fists = i === 4
-    if (c.equip > 0.175) this.raise = clamp(1 - (c.equip - 0.175) / 0.175)
-    else this.raise = c.attack?.punch ? 0 : Math.max(0, this.raise - dt / 0.265)
-    this.airPose = mix(this.airPose, +!!(!p.ground && !p.ladder && !p.mantle), k)
+    if (c.equip > 0.24) this.raise = smooth((0.41 - c.equip) / 0.17)
+    else this.raise = c.attack?.punch ? 0 : Math.max(0, this.raise - dt / 0.24)
+    this.airPose = mix(this.airPose, +!!(!p.flying && !p.ground && !p.ladder && !p.mantle), k)
     this.reach = mix(this.reach, +!!(p.ladder || p.mantle), k)
     this.mt.leather.roughness = 0.7 - (c.dirt[i] || 0) * 0.19
     const recoil = c.recoil,
-      load = c.reload ? 1 - c.reload / 1.46 : 0
+      load = c.reload ? 1 - c.reload / (c.shotgun ? shellTime : 1.46) : 0
     const rack = Math.sin(clamp((load - 0.72) / 0.2) * Math.PI),
       tilt = Math.sin(load * Math.PI)
+    const cycle =
+      c.shotgun && c.pumpReady > c.time ? pumpCurve(weaponSlots[6].duration - (c.pumpReady - c.time)) : 0
+    if (this.pump) this.pump.position.z = this.pumpRest + 0.128 * cycle
+    this.shell.visible = c.shotgun && !gripping && load > 0.08 && load < 0.76
+    const feed = smooth(load / 0.64) * (1 - smooth((load - 0.71) / 0.29))
+    this.shell.position.set(-0.048 - 0.071 * (1 - feed), -0.154 + 0.156 * feed, -0.102 - 0.07 * feed)
+    this.shell.rotation.x = 1.54 * feed
+    this.muzzle.scale.setScalar(c.shotgun ? 1.85 : 1)
     this.models.forEach((o, j) => {
+      if (!o) return
       o.group.visible = !gripping && i === j
       o.dirt.value = c.dirt[j]
     })
+    this.muzzle.position.set(0, c.shotgun ? 0.086 : 0.061, c.shotgun ? -0.715 : -0.174)
+    if (c.bow) {
+      const d = c.drawAmount
+      const bow = this.models[i].group.children[0]
+      if (bow) flexBow(bow, d + 0.065 * Math.sin(135 * (0.46 - c.cool)) * (c.cool / 0.46) ** 6)
+      this.nocked.visible = c.reserve > 0 && c.cool < 0.19
+      this.nocked.position.set(0.025, 0.043 - 0.145 * smooth(c.cool / 0.19), 0.125 + 0.448 * d - 0.844)
+    }
     this.muzzle.visible = gun && c.flash > 0
-    this.fire.intensity = this.muzzle.visible ? 0.43 : 0
+    const burn = clamp(c.flash / 0.061)
+    this.fire.position.copy(this.muzzle.position)
+    this.fire.intensity = burn * (c.shotgun ? 1.38 : 0.41)
+    if (burn)
+      for (const flame of this.flares) {
+        flame.material.opacity = Math.sqrt(burn)
+        flame.material.rotation = 23 * c.time + 7 * flame.position.z
+      }
     if (this.slide) this.slide.position.x = 0.0302 - 0.037 * (recoil + rack)
     if (this.mag) this.mag.position.y = -0.223 * Math.sin(clamp((load - 0.11) / 0.58) * Math.PI)
     const dyaw = clamp((p.yaw - this.lastYaw) * 0.29, -0.063, 0.063),
@@ -250,24 +317,31 @@ export class ViewModel {
     this.lastYaw = p.yaw
     this.lastPitch = p.pitch
     this.sway.lerp(pos.set(dyaw, -dp, 0), k)
-    if (p.ground && this.air) this.land = 0.062
-    this.air = !p.ground
-    this.land *= 1 - k
+    this.airVelocity = mix(this.airVelocity, p.flying || p.ladder ? 0 : (p.vy ?? 0), 1 - Math.exp(-dt * 21))
+    this.land = p.landingTime ? 0.067 * p.landing * Math.sin(Math.PI * p.landingTime) : 0
     this.run = mix(
       this.run,
-      +!!(p.ground && p.sprint && !c.attack && !c.reload && recoil < 0.03 && !c.block),
+      +!!(p.ground && p.sprint && !c.attack && !c.zoom && !c.reload && recoil < 0.03 && !c.block),
       k,
     )
     this.block = mix(this.block, +c.block, k)
-    this.drop = mix(this.drop, p.ladder || p.mantle || p.rolling ? 1 : c.search ? 0.48 : 0, k)
-    const equip = Math.sin((Math.PI * c.equip) / 0.35)
-    const speed = p.ground ? clamp(Math.hypot(p.vx, p.vz) / 5) : 0
+    this.drop = mix(
+      this.drop,
+      p.ladder || p.mantle || p.rolling ? 1 : c.lootWorld?.focus?.opening ? 0.44 : c.search ? 0.48 : 0,
+      k,
+    )
+    const equip =
+      c.equip > 0.24 ? smooth((0.41 - c.equip) / 0.17) : smooth(Math.max(this.raise, c.equip / 0.24))
+    this.walkBlend = mix(this.walkBlend, p.ground ? clamp(Math.hypot(p.vx, p.vz) / 5) : 0, k)
+    const speed = this.walkBlend
     const step = Math.sin(p.walk) * speed,
       strafe = clamp((p.vx * Math.cos(p.yaw) - p.vz * Math.sin(p.yaw)) * 0.022, -0.18, 0.18)
-    const jump = p.jumped && !p.ground && !p.mantle ? clamp(p.airTime * 9) * clamp((p.vy + 8) / 3) : 0
-    const rise = jump * clamp(p.vy / 6),
-      fall = jump * clamp(-p.vy / 6)
+    this.jumpPose = mix(this.jumpPose, p.jumped && !p.ground && !p.mantle ? 1 : 0, k)
+    const jump = this.jumpPose * clamp((this.airVelocity + 8) / 3)
+    const rise = jump * clamp(this.airVelocity / 6),
+      fall = jump * clamp(-this.airVelocity / 6)
     const g = this.grip
+    const strike = c.attack && !fists ? swing(c.attack) : null
     if (!fists) {
       g.position.set(
         gun ? 0.137 : heavy ? 0.244 : 0.247,
@@ -276,12 +350,15 @@ export class ViewModel {
       )
       const dir = vec.set(heavy ? 0.38 : 0.34, 1, heavy ? -1.11 : -0.91).normalize()
       if (c.attack) {
-        const { direction, blend, forward, f } = swing(c.attack)
+        const { direction, blend, forward, f } = strike
         const active = blend
         dir.lerp(direction, active).normalize()
-        const x = direction.x * 0.39,
-          y = direction.y * 0.29 - 0.115
-        g.position.lerp(pos.set(x, y, -0.48 - 0.12 * Math.sin(f * Math.PI) - forward * 0.12), blend)
+        // The striking edge, not the wrist, crosses the sight line.
+        const extent = i === 1 ? 0.864 : i === 2 ? 0.535 : forward > 0.2 ? 0.593 : 0.434
+        const peak = Math.sin(f * Math.PI) ** 2
+        const x = mix(direction.x * 0.4, -extent * direction.x, peak)
+        const y = mix(direction.y * 0.31 - 0.115, -extent * direction.y, peak)
+        g.position.lerp(pos.set(x, y, -0.48 - 0.12 * peak - forward * 0.12), blend)
       }
       if (gun)
         g.rotation.set(
@@ -293,7 +370,8 @@ export class ViewModel {
       else {
         dir.lerp(pos.set(-0.93, 0.43, -0.26), this.block).normalize()
         g.quaternion.setFromUnitVectors(up, dir)
-        g.rotateY(c.attack ? Math.sin(swing(c.attack).f * Math.PI) * 0.75 : 0)
+        if (strike)
+          g.rotateY(strike.blend * (c.attack.combo === 1 ? -0.87 : 0.75) * Math.sin(strike.f * Math.PI))
       }
       g.position.x += this.sway.x + step * 0.014 - this.run * 0.095 - this.block * 0.05
       g.position.y +=
@@ -301,7 +379,7 @@ export class ViewModel {
         Math.sin(p.walk * 2) * speed * 0.01 +
         Math.sin(c.time * 2) * 0.004 -
         this.land -
-        0.01 * clamp(p.vy, -3, 4) -
+        (p.flying ? 0 : 0.01 * clamp(this.airVelocity, -3, 4)) -
         this.run * 0.11 -
         this.drop * 0.56 -
         equip * 0.52 +
@@ -326,8 +404,52 @@ export class ViewModel {
           c.zoom,
         )
       }
+      if (c.bow) {
+        const d = c.drawAmount
+        g.position.set(
+          -0.22 + 0.161 * d + 0.0015 * smooth((d - 0.89) / 0.11) * Math.sin(36 * c.time),
+          -0.156 + 0.098 * d - this.drop * 0.56 - equip * 0.48,
+          -0.635 - 0.269 * d,
+        )
+        g.position.x += (this.sway.x + step * 0.014) * (1 - d)
+        g.position.y += (this.sway.y + step * 0.011 - this.run * 0.08) * (1 - d) + recoil * 0.046
+        g.rotation.set(
+          0.09 * (1 - d) + 0.17 * recoil + 0.046 * d,
+          -0.21 + 0.146 * d,
+          -0.48 + 0.26 * d + step * 0.02 * (1 - d),
+          'YXZ',
+        )
+      } else if (c.shotgun) {
+        g.position.set(
+          0.165 * (1 - c.zoom),
+          -0.178 + 0.081 * c.zoom - this.drop * 0.58 - equip * 0.5,
+          -0.365 + 0.054 * c.zoom,
+        )
+        const free = 1 - c.zoom,
+          run = this.run * free,
+          stride = Math.sin(p.walk * 2)
+
+        g.position.x += free * (this.sway.x + step * 0.012) + run * (step * 0.048 - 0.054)
+        g.position.y +=
+          free * (this.sway.y + step * 0.009 + stride * speed * 0.009 - this.land - 0.035 * this.airPose) +
+          run * (0.021 * stride - 0.048) +
+          recoil * 0.019 -
+          cycle * 0.019
+        g.position.z += recoil * 0.062 + run * (0.038 + 0.018 * stride)
+        g.rotation.set(
+          0.084 * free + 0.009 * c.zoom + recoil * 0.206 + run * (stride * 0.051 - 0.14) - cycle * 0.046,
+          0.157 * free + 0.235 * tilt + run * (0.47 + 0.067 * step) + 0.044 * recoil,
+          -0.043 -
+            0.42 * tilt +
+            run * (0.12 * step - 0.32) +
+            0.16 * cycle +
+            free * (strafe * 0.6 + 0.022 * step),
+          'YXZ',
+        )
+      }
       if (p.wrap > 0) g.position.y -= 0.31 * Math.sin((Math.PI * p.wrap) / 0.85)
     }
+    carryMotion(this, p, c, dt, gripping || fists)
     const wrapping = Math.sin((Math.PI * (p.wrap || 0)) / 0.85)
     for (const a of this.arms) {
       const right = a.s === 1
@@ -346,19 +468,52 @@ export class ViewModel {
       else if (!right && wrapping > 0) {
         a.hand.position.set(-0.21 + 0.24 * wrapping, -0.39 + 0.258 * wrapping, -0.37)
         a.hand.rotation.z = -1.32
+      } else if (c.bow) {
+        const d = c.drawAmount
+        if (!right) {
+          a.hand.position.set(-0.004, -0.008, 0)
+          a.hand.rotation.set(-0.08, 0.22, -0.08)
+        } else {
+          const release = c.cool / 0.46,
+            nock = Math.sin(Math.PI * release)
+          a.hand.position.set(
+            0.039 + 0.105 * nock,
+            0.016 - 0.179 * nock,
+            0.147 + 0.448 * d + 0.422 * smooth((release - 0.35) / 0.65),
+          )
+          a.hand.rotation.set(-0.2, 0.28, 0.22 + nock * 0.31)
+          for (let j = 0; j < a.digits.length; j++) {
+            const digit = a.digits[j]
+            digit.rotation.y = (j < 2 ? 0.22 : 0.49) - release * 0.62
+            digit.children[0].rotation.y = j < 2 ? 0.65 : 0.95
+          }
+        }
+      } else if (c.shotgun && !right) {
+        a.hand.position.set(
+          -0.022 - 0.047 * tilt + 0.017 * feed,
+          0.024 - 0.152 * tilt + 0.117 * feed,
+          -0.37 + 0.128 * cycle + 0.212 * feed,
+        )
+        a.hand.rotation.set(1.49 - 0.67 * feed, 0.09, 0.14 - 0.61 * feed)
+        for (const digit of a.digits) digit.children[0].rotation.y = -0.77 + 0.54 * feed
       } else if (right) {
-        a.hand.position.set(0, heavy && c.attack ? 0.03 * swing(c.attack).f : 0, 0)
+        a.hand.position.set(0, heavy && strike ? 0.03 * strike.f * strike.blend : 0, 0)
         if (gun) {
+          if (c.shotgun) {
+            a.hand.position.y = 0.021
+            a.hand.rotation.x = -0.26
+            for (const d of a.digits) d.children[0].rotation.y = 0.74
+          }
           a.digits[0].rotation.y = -0.58
           a.digits[0].children[0].rotation.y = 0.42
         } else for (const d of a.digits) d.children[0].rotation.y = i === 0 ? 0.23 : i === 2 ? 0.145 : 0.06
       } else if (heavy) {
         a.hand.position.set(
           0,
-          (i === 1 ? 0.26 : 0.165) + (c.attack ? 0.041 * Math.sin(swing(c.attack).f * Math.PI) : 0),
+          (i === 1 ? 0.26 : 0.165) + (strike ? 0.041 * Math.sin(strike.f * Math.PI) : 0),
           0,
         )
-        a.hand.rotation.y = 0.44 + (c.attack ? swing(c.attack).f * 0.42 : 0)
+        a.hand.rotation.y = 0.44 + (strike ? strike.f * 0.42 * strike.blend : 0)
       } else if (gun) {
         a.hand.position.set(
           -0.021 - rack * 0.028,
@@ -378,6 +533,21 @@ export class ViewModel {
       }
       for (let j = 0; j < a.stains.length; j++)
         a.stains[j].visible = state.gore && c.dirt[i] * a.stains.length > j
+      if (right && (c.shotgun || c.bow) && !gripping) a.thumb.rotation.set(0, -0.35, 0.25)
+      handMotion(this, p, c, a)
+      if (!right && !gripping) {
+        const nudge = Math.sin(Math.PI * clamp((p.reachTime || 0) / 0.32))
+        const pull = p.mantle ? Math.sin(Math.PI * clamp(p.mantle.t / p.mantle.time)) : 0
+        const reach = Math.max(nudge, pull)
+        if (reach) {
+          const h = a.hand
+          pos.set(-0.117, 0.019 + 0.081 * pull, -0.564)
+          if (parent === g) g.worldToLocal(pos)
+          h.position.lerp(pos, reach)
+          h.rotation.z += reach * 0.42
+          for (const d of a.digits) d.rotation.y -= reach * 0.91
+        }
+      }
       const end = a.wrist.getWorldPosition(pos)
       const shrug = p.hang
         ? Math.sin(c.time * 3.25) * 0.014 +

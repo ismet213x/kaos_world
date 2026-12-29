@@ -30,7 +30,10 @@
         <div><strong>KIZILVADİ</strong><small>MERKEZ KASABA</small></div>
       </aside>
     </main>
+    <div id="reel" hidden><div id="iris"></div><div id="caption"></div></div>
     <div id="hud">
+      <progress id="tension" max="1" hidden></progress>
+      <div id="encounter" hidden><strong></strong><i></i><span></span></div>
       <section class="vitals">
         <div><strong>✚</strong> Can <em id="life">100</em></div>
         <progress id="health" max="100"></progress>
@@ -97,6 +100,7 @@
           </select></label
         >
         <label>Grafik Kalitesi<select id="quality">
+          <option value="ultraLow">Ultra Düşük</option>
           <option value="low">Düşük</option>
           <option value="medium" selected>Orta</option>
           <option value="high">Yüksek</option>
@@ -146,7 +150,7 @@
         <h2>BÖLGE HARİTASI</h2>
         <canvas id="chart" width="1300" height="1300"></canvas>
         <footer>
-          <span>◆ Kasaba</span><span>✚ Karakol</span><span>● Güvenli Bölge</span><span>▲ İkmal</span
+          <span>◆ Kasaba</span><span>✚ Karakol</span><span>✦ Tehlikeli Bölge</span><span>● Güvenli Bölge</span><span>▲ İkmal</span
           ><span>✓ Açıldı</span><span>◇ Keşfedilmedi</span><span>[M] Kapat</span>
         </footer>
       </section>

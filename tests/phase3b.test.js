@@ -140,7 +140,7 @@ for (const town of towns) {
     assert.ok(!p.hang && p.ground && p.y >= bars[0].building.top, JSON.stringify([p.x, p.y, p.z, p.prompt]))
     const q = grab(bars[0])
     run(q, 2100)
-    assert.ok(q.stamina < 100 && q.stamina > 90)
+    assert.ok(q.stamina < 140 && q.stamina > 130)
     run(q, 80, '', 'KeyC')
     assert.ok(!q.hang && q.ground && !q.jumped)
   })

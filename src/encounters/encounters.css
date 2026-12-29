@@ -1,0 +1,78 @@
+#encounter {
+  position: absolute;
+  top: max(90px, 12vh);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(36vw, 460px);
+  text-align: center;
+  color: #fff;
+  text-shadow: 0 2px 4px #000;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, #100e0ace 21%, #100e0ace 79%, transparent);
+  padding: 6px 0 8px;
+}
+#encounter strong {
+  font:
+    normal 21px Anton,
+    sans-serif;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+#encounter i {
+  display: block;
+  margin: 5px 0;
+  height: 5px;
+  background: var(--accent);
+  transform-origin: left;
+  box-shadow: 0 0 8px #0009;
+  transition: transform 0.16s;
+}
+#encounter span {
+  color: var(--accent);
+  font:
+    600 18px 'Barlow Condensed',
+    sans-serif;
+  letter-spacing: 0.045em;
+}
+#reel {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 100;
+  box-shadow: inset 0 0 18vw 3vw #070507af;
+}
+#reel::before,
+#reel::after {
+  position: absolute;
+  content: '';
+  background: black;
+  left: 0;
+  right: 0;
+  height: var(--lid);
+}
+#reel::before {
+  top: 0;
+}
+#reel::after {
+  bottom: 0;
+}
+#iris {
+  position: absolute;
+  inset: 0;
+  background: black;
+}
+#caption {
+  position: absolute;
+  width: 100%;
+  bottom: 16%;
+  text-align: center;
+  color: #ffe4bb;
+  font:
+    normal clamp(20px, 2.5vw, 43px) Anton,
+    sans-serif;
+  letter-spacing: 0.31em;
+  text-shadow: 0 3px 14px #130400;
+}
+body[data-mode='cinematic'] #hurt {
+  display: none;
+}

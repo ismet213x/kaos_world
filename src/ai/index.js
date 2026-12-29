@@ -1,3 +1,4 @@
+import { attackRecovery } from './motion.js'
 import { skinHit } from './sections.js'
 import { Navigator, steer, traverse } from './navigation.js'
 import { getTerrainHeight } from '../world/terrain.js'
@@ -10,12 +11,19 @@ import { district, Population, inView } from './population.js'
 import { SkinPool } from './skins.js'
 import { Acid } from './acid.js'
 import { recycle } from '../combat/effects.js'
-export const names = { walker: 'Gezgin', reaper: 'Biçici', runner: 'Koşucu', spitter: 'Tüküren' }
+export const names = {
+  blood: 'Kan Yırtıcısı',
+  walker: 'Gezgin',
+  reaper: 'Biçici',
+  runner: 'Koşucu',
+  spitter: 'Tüküren',
+}
 export const label = (a) => (a.police ? 'Polis Zombi' : names[a.type])
+const runnerGap = 1.25
 const attacks = {
-  swipe: [0.45, 1.77, 13],
-  smash: [0.55, 1.91, 15],
-  bite: [0.32, 1.58, 12],
+  swipe: [0.48, 1.77, 13],
+  smash: [0.6, 1.91, 15],
+  bite: [0.48, 1.58, 12],
   leap: [0.3, 1.9, 16],
   double: [0.22, 1.78, 14],
   spit: [0.85, 26, 15],
@@ -26,23 +34,44 @@ function plan(a, d) {
     hands = ['rightArm', 'leftArm'].filter((k) => !a.missing[k])
   let name
   if (a.crawler || !hands.length) name = 'bite'
+  else if (a.type === 'blood') name = hands.length === 2 && index % 2 ? 'smash' : 'swipe'
   else if (a.type === 'reaper')
     name = d > 2.05 ? 'leap' : hands.length === 2 && index % 2 ? 'double' : 'swipe'
   else if (hands.length === 1 && a.type === 'runner') name = d > 1.84 ? 'leap' : 'swipe'
   else if (a.type === 'runner') name = d > 1.84 || index % 2 === 0 ? 'leap' : 'double'
-  else if (a.type === 'spitter' && !a.missing.sac) name = d < 2.8 ? 'spray' : 'spit'
+  else if (a.type === 'spitter' && !a.missing.sac)
+    name = d < 2.1 && index % 2 && hands.includes('rightArm') ? 'swipe' : d < 2.8 ? 'spray' : 'spit'
   else name = d < 1.4 && index % 3 === 2 ? 'bite' : index % 2 || hands.length < 2 ? 'swipe' : 'smash'
+  // A retreating player can outrun a stationary wind-up. Carry the charge
+  // through a running swipe, then commit to its heading so it can be dodged.
+  const rush = a.type === 'blood' && hands.length && !a.crawler && a.speed > 7 && d > 1.65
+  if (rush) name = 'swipe'
   const [wind, reach, damage] = attacks[name]
   a.action = {
     name,
-    wind,
-    reach: reach + (a.type === 'reaper' ? 0.38 : 0),
-    damage: damage * (a.type === 'reaper' ? 1.6 : 1),
-    arm: hands[index % hands.length],
+    rush,
+    wind:
+      a.type === 'blood'
+        ? name === 'smash'
+          ? 0.79
+          : 0.63
+        : name === 'swipe' && (a.type === 'reaper' || a.type === 'spitter')
+          ? 0.68
+          : wind,
+    reach:
+      a.type === 'runner' && !a.crawler
+        ? 1.5
+        : reach + (a.type === 'blood' ? 0.73 : a.type === 'reaper' ? 0.38 : 0),
+    damage: damage * (a.type === 'blood' ? 2.42 : a.type === 'reaper' ? 1.6 : 1),
+    arm:
+      a.type === 'spitter' && name === 'swipe' && hands.includes('rightArm')
+        ? 'rightArm'
+        : hands[index % hands.length],
     time: 0,
     count: 0,
   }
-  if (d < 26) emit('sound', name === 'spit' || name === 'spray' ? 'swell' : a.type)
+  if (d < 26)
+    emit('sound', a.type === 'blood' ? 'heave' : name === 'spit' || name === 'spray' ? 'swell' : a.type)
 }
 export class AI {
   delta = new V()
@@ -72,6 +101,7 @@ export class AI {
     this.spawnTimer = this.shake = this.time = 0
   }
   maintain() {
+    if (this.encounters?.active) return
     const p = this.p,
       n = state.night,
       list = this.live
@@ -94,13 +124,13 @@ export class AI {
       if (far >= 0) this.population.spare.push(...list.splice(far, 1))
     }
     for (let i = 0; i < 5 && list.length < target; i++) {
-      const a = this.population.place(p, n, list.length, list)
+      const a = this.population.place(p, n, list.length, list, this.time)
       if (a) list.push(a)
     }
   }
   forgetPlayer() {
     for (const a of this.live) {
-      a.aggro = a.alert = a.think = 0
+      a.aggro = a.alert = a.think = a.roar = 0
       a.sight = false
       a.action = a.path = null
       if (a.travel) {
@@ -110,17 +140,26 @@ export class AI {
       a.dir.set(0, 0, 0)
     }
   }
-  noise() {
+  noise(radius = 45 + 30 * state.night) {
     if (this.p.flying) return
     for (const a of this.live) {
-      if (
-        Math.hypot(a.x - this.p.x, a.y - this.p.y, a.z - this.p.z) < 45 + 30 * state.night &&
-        !safeAt(this.p)
-      ) {
+      if (Math.hypot(a.x - this.p.x, a.y - this.p.y, a.z - this.p.z) < radius && !safeAt(this.p)) {
+        if (!a.aggro) a.alert = a.type === 'runner' || a.type === 'reaper' ? 0.61 : 0.76
         a.aggro = 11
         a.sleeping = false
         a.think = 0
       }
+    }
+  }
+  rally(source) {
+    emit('sound', 'bloodRoar')
+    for (const a of this.live) {
+      if (a === source || a.dead || Math.hypot(a.x - source.x, a.y - source.y, a.z - source.z) > 62) continue
+      if (!a.aggro) a.alert = 0.34
+      a.sleeping = false
+      a.aggro = Math.max(a.aggro, 12)
+      a.think = a.routeCooldown = 0
+      a.path = null
     }
   }
   closest(origin, dir, max, dead = false, inflate = 0, skip, useSkin = false) {
@@ -135,7 +174,11 @@ export class AI {
         continue
       const center = eyes(a, a.dead || a.crawler ? 0.29 : 0.94)
       const distance = center.distanceTo(origin)
-      if (distance > max + 1.55 || newRayDistance(center, origin, dir) > 2.15) continue
+      if (
+        distance > max + (a.type === 'blood' ? 2.3 : 1.55) ||
+        newRayDistance(center, origin, dir) > (a.type === 'blood' ? 5 : 2.15)
+      )
+        continue
       let h = hitRig(a, origin, dir, max, inflate)
       if (useSkin && h?.zone !== 'sac' && !h?.node?.parent?.name?.startsWith('cap')) {
         const instance = this.skins.show(a, distance)
@@ -147,9 +190,10 @@ export class AI {
         max = h.distance
       }
     }
-    return best
+    return (!dead && this.encounters?.closest(origin, dir, max)) || best
   }
   strike(h, direction, weapon) {
+    if (h.actor.boss) return this.encounters.strike(h, direction, weapon)
     const a = h.actor
     // A partial cut leaves a hittable upper limb, without a second sever.
     if (a.missing[h.zone] && a.rig.distal && !a.dead) {
@@ -171,6 +215,7 @@ export class AI {
     )
     if (this.p.flying) a.aggro = 0
     if (a.dead && !wasDead) {
+      this.population.stationKill(a, this.time)
       a.travel = null
       a.path = null
       this.live.splice(this.live.indexOf(a), 1)
@@ -199,20 +244,31 @@ export class AI {
     const dist = Math.hypot(d, a.y - p.y)
     const runner = a.type === 'runner' || a.type === 'reaper',
       spitter = a.type === 'spitter'
-    a.sight = !safe && dist < 48 && visible(this.space, eyes(a, a.crawler ? 0.37 : 1.34), eyes(p))
+    a.sight =
+      !safe &&
+      dist < 48 &&
+      visible(this.space, eyes(a, a.crawler ? 0.37 : a.type === 'blood' ? 2.03 : 1.34), eyes(p))
     const beam = p.light && a.sight && aim(p).dot(eyes(a, 1.25).sub(eyes(p)).normalize()) > 0.89
     if (
       !safe &&
-      ((a.sight && dist < (a.sleeping ? 5 : runner ? 24 : spitter ? 26 : 15) * (1 + 0.6 * n)) ||
+      ((a.sight &&
+        dist <
+          (a.sleeping ? 5 : a.type === 'blood' ? 30 : runner ? 24 : spitter ? 26 : 15) * (1 + 0.6 * n)) ||
         (beam && dist < 22 + 22 * n) ||
         (a.guard && dist < 12 && Math.abs(a.y - p.y) < 2.1) ||
         (p.sprint && dist < 11 + 12 * n))
     ) {
       if (!a.aggro) {
-        a.alert = runner ? 0.24 : 0.36
-        if (dist < 20) emit('sound', a.type)
+        a.alert = runner ? 0.61 : 0.76
+        if (dist < 20 && a.type !== 'blood') emit('sound', a.type)
       }
-      a.aggro = 5
+      a.aggro = Math.max(5, a.aggro)
+      if (a.type === 'blood' && a.sight && !a.roarCooldown && !a.roar && !a.action && !a.crawler) {
+        a.roar = 2.59
+        a.rallied = false
+        a.path = null
+        a.alert = 0
+      }
       a.sleeping = false
     }
     if (safe) {
@@ -257,6 +313,11 @@ export class AI {
     if (!ac) return
     ac.time += dt
     const t = ac.time - ac.wind
+    if (ac.rush && !ac.committed && t >= -0.18) {
+      ac.committed = true
+      ac.dx = delta.x
+      ac.dz = delta.z
+    }
     if (t < 0) return
     const leap = ac.name === 'leap'
     if (leap && !ac.launched) {
@@ -276,6 +337,7 @@ export class AI {
         if (leap) ac.missed = true
         if (
           d < ac.reach &&
+          (!ac.rush || ac.dx * delta.x + ac.dz * delta.z > 0.23) &&
           Math.abs(p.y - a.y) < 1.34 &&
           !safeAt(p) &&
           visible(this.space, from, eyes(p, 0.83))
@@ -300,9 +362,14 @@ export class AI {
         }
       }
     }
-    if (t > (leap ? 0.48 : ac.name === 'double' ? 0.43 : 0.24)) {
+    const recovery = attackRecovery(ac)
+    if (t > recovery) {
       a.action = null
-      a.cool = (ac.name === 'spit' ? 3.34 : leap ? 1.38 : 1.02) * (1 - 0.3 * state.night)
+      a.cool = Math.max(
+        0.14,
+        (ac.name === 'spit' ? 3.34 : leap ? 1.38 : 1.02) * (1 - 0.3 * state.night) -
+          (recovery - (leap ? 0.48 : ac.name === 'double' ? 0.43 : 0.24)),
+      )
     }
   }
   onRoof(a) {
@@ -310,13 +377,29 @@ export class AI {
   }
   move(a, dt) {
     const near = this.space.nearby(a.x, a.z, 0.73, this.local),
-      r = 0.265,
-      h = a.crawler ? 0.48 : a.dead ? 0.32 : 1.77
+      r = a.type === 'blood' ? 0.405 : 0.265,
+      h = a.crawler ? 0.48 : a.dead ? 0.32 : a.type === 'blood' ? 2.29 : 1.77
     const pace = a.path?.length
       ? Math.min(a.speed, Math.hypot(a.path[0].x - a.x, a.path[0].z - a.z) / dt)
       : a.speed
-    const dx = (pace * a.dir.x + a.push.x) * dt,
+    const runner = a.type === 'runner' && !a.crawler && !a.dead && Math.abs(a.y - this.p.y) < 1.4
+    const gap = runner ? runnerGap : a.type === 'blood' ? 1.04 : 0.67
+    let dx = (pace * a.dir.x + a.push.x) * dt,
       dz = (pace * a.dir.z + a.push.z) * dt
+    // Brake the closing component of a leap, keeping lateral motion and knockback.
+    if (runner) {
+      const x = this.p.x - a.x,
+        z = this.p.z - a.z
+      const distance = Math.hypot(x, z)
+      if (distance > 0 && distance < gap + 0.65) {
+        const closing = (dx * x + dz * z) / distance
+        const excess = closing - Math.max(0, distance - gap) * (1 - Math.exp(-19 * dt))
+        if (excess > 0) {
+          dx -= (x * excess) / distance
+          dz -= (z * excess) / distance
+        }
+      }
+    }
     const beforeX = a.x,
       beforeZ = a.z
     for (const axis of ['x', 'z']) {
@@ -333,7 +416,9 @@ export class AI {
       if (
         !a.dead &&
         (safeAt({ x, y, z }) ||
-          (Math.abs(a.y - this.p.y) < 1.4 && Math.hypot(x - this.p.x, z - this.p.z) < 0.67))
+          (Math.abs(a.y - this.p.y) < 1.4 &&
+            Math.hypot(x - this.p.x, z - this.p.z) <
+              (runner ? Math.min(gap, Math.hypot(a.x - this.p.x, a.z - this.p.z)) : gap)))
       )
         continue
       a[axis] = axis === 'x' ? x : z
@@ -348,7 +433,9 @@ export class AI {
       a.vy = 0
     }
     a.push.multiplyScalar(Math.exp(-(a.action?.name === 'leap' ? 2.8 : 5.4) * dt))
-    if (a.speed > 0.5 && Math.hypot(a.x - beforeX, a.z - beforeZ) < a.speed * dt * 0.32) a.stuck += dt
+    // Braking at striking distance is intentional, not a blocked path.
+    if (runner && a.sight && Math.hypot(a.x - this.p.x, a.z - this.p.z) < runnerGap + 0.15) a.stuck = 0
+    else if (a.speed > 0.5 && Math.hypot(a.x - beforeX, a.z - beforeZ) < a.speed * dt * 0.32) a.stuck += dt
     else if (a.stuck > 0.2) a.stuck += dt
     else a.stuck = 0
   }
@@ -365,6 +452,8 @@ export class AI {
     a.max = max
     for (const k of ['alert', 'aggro', 'stun', 'cool', 'think', 'trail', 'knock'])
       a[k] = Math.max(0, a[k] - dt)
+    const blood = a.type === 'blood'
+    if (blood && !a.aggro) a.roarCooldown = Math.max(0, a.roarCooldown - dt)
     a.time += dt
     a.landing = Math.max(0, a.landing - dt * 4.8)
     if (a.travel) {
@@ -391,6 +480,21 @@ export class AI {
       this.sense(a, d, delta, safe)
       a.think = d > 30 ? 0.39 : 0.122
     }
+    if (blood && (safe || a.crawler)) a.roar = 0
+    if (a.roar) {
+      a.roar = Math.max(0, a.roar - dt)
+      a.speed = 0
+      const angle = Math.atan2(delta.x, delta.z) - a.yaw
+      a.yaw += Math.atan2(Math.sin(angle), Math.cos(angle)) * (1 - Math.exp(-dt * 8))
+      if (!a.rallied && a.roar <= 2.24) {
+        a.rallied = true
+        a.roarCooldown = 8
+        this.rally(a)
+      }
+      if (a.vy || a.push.lengthSq() > 0.001) this.move(a, dt)
+      pose(a, dt, n, p, this.space)
+      return
+    }
     steer(a, p, this, dt)
     if (a.travel) {
       pose(a, dt, n, this.p, this.space)
@@ -398,7 +502,13 @@ export class AI {
     }
     const moving = a.aggro > 0
     const heading = moving && !a.path ? delta : a.dir
-    if (heading.lengthSq() > 0.01 && !a.knock && !a.action?.launched) {
+    if (
+      a.alert <= (runner ? 0.5 : 0.65) &&
+      heading.lengthSq() > 0.01 &&
+      !a.knock &&
+      !a.action?.launched &&
+      !a.action?.committed
+    ) {
       const angle = Math.atan2(heading.x, heading.z) - a.yaw
       const turn = Math.atan2(Math.sin(angle), Math.cos(angle))
       const limit = dt * (a.action ? 3.4 : runner ? 8 : spitter ? 4 : 5.8)
@@ -413,17 +523,45 @@ export class AI {
       !a.alert &&
       !a.stun &&
       Math.abs(p.y - a.y) < (spitter ? 16 : 1.28) &&
-      d < (a.crawler ? 1.29 : spitter ? 24 + 4 * n : a.type === 'reaper' ? 5.2 : runner ? 4.6 : 1.46)
+      d <
+        (a.crawler
+          ? 1.29
+          : blood
+            ? 2.12
+            : spitter
+              ? 24 + 4 * n
+              : a.type === 'reaper'
+                ? 5.2
+                : runner
+                  ? 3.8
+                  : 1.46)
     )
       plan(a, d)
     if (!a.stun) this.attack(a, dt, d, delta)
-    const pace = a.crawler ? 0.83 : a.type === 'reaper' ? 5.12 : runner ? 4.73 : spitter ? 1.35 : 1.21
+    const pace = a.crawler
+      ? 0.83
+      : blood
+        ? 9.55
+        : a.type === 'reaper'
+          ? 5.12
+          : runner
+            ? 4.73
+            : spitter
+              ? 1.35
+              : 1.21
     a.speed =
       a.action || a.alert || a.stun
         ? 0
         : moving
-          ? pace * (a.limp ? 0.57 : 1) * (1 + 0.32 * n)
-          : a.dir.length() * 0.33
+          ? pace * (a.limp ? 0.57 : 1) * (1 + (blood ? 0.095 : 0.32) * n)
+          : a.dir.length() * (blood ? 0.88 : 0.33)
+    const ac = a.action
+    if (ac?.rush && !a.stun && ac.time < ac.wind + 0.09) {
+      const forward = ac.committed ? ac.dx * delta.x + ac.dz * delta.z : 1
+      if (ac.committed) a.dir.set(ac.dx, 0, ac.dz)
+      else a.dir.copy(delta)
+      a.speed = Math.min(pace * (a.limp ? 0.57 : 1), Math.max(0, (d * forward - 1.19) / dt))
+    }
     if (a.speed || a.push.lengthSq() > 0.001 || a.vy) this.move(a, dt)
     if (state.gore && (a.bleed -= dt) <= 0) {
       a.bleed = 0.26
@@ -471,14 +609,22 @@ export class AI {
     for (let i = this.corpses.length - 1; i >= 0; i--) {
       const a = this.corpses[i]
       a.age += dt
-      if (a.age > 240) {
+      if (a.age >= (state.quality === 'low' || state.quality === 'ultraLow' ? 40 : 240)) {
         this.corpses.splice(i, 1)
         this.population.spare.push(a)
         continue
       }
       if (a.age < 2 || a.vy) {
+        // Simulate impacts at full tick rate. Sample the visual collapse at
+        // 60 Hz nearby, 30 Hz in the distance, always including touchdown.
+        const falling = a.vy
         this.move(a, dt)
-        pose(a, dt, state.night, this.p, this.space)
+        const interval = (a.x - this.p.x) ** 2 + (a.z - this.p.z) ** 2 < 144 ? 1 / 60 : 1 / 30
+        a.poseElapsed = (a.age <= dt ? 0 : a.poseElapsed || 0) + dt
+        if (a.poseElapsed >= interval || (falling && !a.vy) || a.age + dt >= 2) {
+          pose(a, a.poseElapsed, state.night, this.p, this.space)
+          a.poseElapsed = 0
+        }
       }
       if (a.pendingPool && !a.vy && a.rig.motion.settled && a.push.lengthSq() < 0.02) {
         a.pendingPool = false
@@ -491,6 +637,7 @@ export class AI {
         }
       }
     }
+    this.encounters?.tick(dt)
     this.fx.tick(dt)
   }
   draw() {
@@ -499,7 +646,11 @@ export class AI {
     for (let i = 0; i < this.live.length + this.corpses.length; i++) {
       const a = i < this.live.length ? this.live[i] : this.corpses[i - this.live.length]
       const d = Math.hypot(a.x - this.p.x, a.z - this.p.z)
-      if (d > (a.dead ? 40 : 89) || (d > 12 && !inView(this.p, a.x, a.z, this.camera, a.y))) continue
+      if (
+        d > (a.dead ? 40 : state.quality === 'ultraLow' ? 53 : 89) ||
+        (d > 12 && !inView(this.p, a.x, a.z, this.camera, a.y))
+      )
+        continue
       a.rig.glint.visible = a.dead && !a.looted && d < 4.6
       if (a.rig.glint.visible) {
         a.rig.glint.position.y = 0.34 + 0.033 * Math.sin(this.time * 3)
@@ -509,7 +660,7 @@ export class AI {
       if (a.rig.glint.visible) a.rig.glint.updateMatrixWorld(true)
       const b = this.batch
       b.bounds.center.set(a.x, a.y + 0.8, a.z)
-      b.bounds.radius = 1.85
+      b.bounds.radius = a.type === 'blood' ? 2.52 : 1.85
       if (b.culling && !b.frustum.intersectsSphere(b.bounds)) continue
       this.skins.show(a, d)
       this.batch.submit(a.rig.root, d > (a.dead ? 8 : 13), true, a.dead ? 1.33 : 1.62)

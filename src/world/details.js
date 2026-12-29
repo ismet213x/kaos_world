@@ -1,3 +1,4 @@
+import { mark } from './rooms.js'
 import * as T from 'three'
 import { random, towns, police } from '../core/config.js'
 import { getTerrainHeight as H } from './terrain.js'
@@ -5,6 +6,8 @@ const V = T.Vector3,
   rng = random(21527)
 function wreck(b, x, z, paint) {
   const y = H(x, z)
+  mark(b, 'contact', x, y + 0.069, z, 3.42, 6.1)
+  for (const side of [-1, 1]) mark(b, 'contact', x, y + 0.071, z + side * 1.41, 3.3, 1.46)
   const box = (dx, h, dz, w, l, d, tint, m = 'metal') => b.box(m, x + dx, y + h, z + dz, w, l, d, tint, false)
   box(0, 0.32, 0, 1.91, 0.57, 4.25, paint)
   box(0, 0.88, -0.15, 1.67, 0.77, 2.37, 0x182021, 'plain')

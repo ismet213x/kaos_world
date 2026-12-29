@@ -57,6 +57,7 @@ export class MouseLook {
 }
 export class Input {
   look = new MouseLook()
+  attackRelease = 0
   held = new Set()
   pressed = new Set()
   down(k) {
@@ -80,7 +81,10 @@ export class Input {
         this.pressed.add(k)
       }
     })
-    window.addEventListener('mouseup', (e) => this.held.delete(e.button === 0 ? 'Attack' : 'Block'))
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0 && this.held.delete('Attack')) this.attackRelease++
+      if (e.button === 2) this.held.delete('Block')
+    })
     window.addEventListener('contextmenu', (e) => {
       if (playing()) e.preventDefault()
     })

@@ -22,7 +22,15 @@ export function combatHUD(c) {
   label('weapon', v ? db[v.id].name : 'Yumruklar')
   label(
     'count',
-    v?.id === 'pistol' ? (c.reload ? 'Dolduruluyor…' : v.ammo + ' / ' + c.reserve) : c.block ? 'Savunma' : '',
+    v?.id === 'bow'
+      ? bag.count('arrow') + ' ok'
+      : v?.id === 'shotgun' || v?.id === 'pistol'
+        ? c.reload
+          ? 'Dolduruluyor…'
+          : v.ammo + ' / ' + c.reserve
+        : c.block
+          ? 'Savunma'
+          : '',
   )
   if (el('condition').hidden === !!v) el('condition').hidden = !v
   if (v && el('condition').value !== v.durability) el('condition').value = v.durability
@@ -39,6 +47,8 @@ export function combatHUD(c) {
   )
   el('hit').style.opacity = c.confirm / 0.18
   el('hit').style.color = c.crit ? '#ffb538' : c.killed ? '#ff7133' : '#fff9e9'
+  el('tension').hidden = !c.drawAmount
+  el('tension').value = c.drawAmount
   const aimClass = c.zoom > 0.5 ? 'ads' : c.p.sprint ? 'fast' : c.attack ? 'swing' : c.slot === 3 ? 'gun' : ''
   if (el('aim').className !== aimClass) el('aim').className = aimClass
   el('mist').style.opacity = state.gore ? c.mist / 0.45 : 0
@@ -64,6 +74,7 @@ export function summary(c) {
     ['Koşucu', s.runner],
     ['Tüküren', s.spitter],
     ['Biçici', s.reaper],
+    ['Kan Yırtıcısı', s.blood],
     ['Polis Zombi', s.police],
     ['Kafa vuruşu', s.head],
     ['Koparılan uzuv', s.limbs],

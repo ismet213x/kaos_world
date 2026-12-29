@@ -9,8 +9,8 @@ import { arsenal } from '../src/combat/weapons.js'
 import { spawn, archetype, district } from '../src/ai/population.js'
 import { pose } from '../src/ai/rig.js'
 import { hitRig } from '../src/ai/shapes.js'
-import { safeZones } from '../src/core/config.js'
-import { state } from '../src/core/state.js'
+import { safeZones, police } from '../src/core/config.js'
+import { bus, state } from '../src/core/state.js'
 import { generate } from '../src/world/terrain.js'
 generate()
 const dt = 1 / 120
@@ -51,6 +51,97 @@ function setup() {
   }
   return { p, c, space, run, held, add }
 }
+test('each station pauses replacements after a kill, then admits one outer patrol at a time', () => {
+  const { c, p } = setup()
+  const ai = c.ai
+  for (const site of police) {
+    Object.assign(p, { x: site.x, y: site.h, z: site.z })
+    ai.maintain()
+    assert.equal(ai.live.length, 1)
+    const a = ai.live[0]
+    Object.assign(a, { x: site.x, z: site.z + 12, y: site.h })
+    ai.strike({ actor: a, point: eyes(a, 1), zone: 'torso', distance: 12 }, new V(0, 0, -1), {
+      ...arsenal[3],
+      damage: 5000,
+    })
+    assert.equal(ai.live.length, 0)
+    ai.time += 119
+    ai.maintain()
+    assert.equal(ai.live.length, 0)
+  }
+  ai.time += 1
+  ai.maintain()
+  assert.equal(ai.live.length, 1)
+  assert.ok(Math.hypot(ai.live[0].x - p.x, ai.live[0].z - p.z) > 30)
+  ai.time += 19
+  ai.maintain()
+  assert.equal(ai.live.length, 1)
+  ai.time++
+  ai.maintain()
+  assert.equal(ai.live.length, 2)
+})
+test('blood monster bellows before pursuit, rouses nearby sleepers and catches a sprinting player', () => {
+  const { p, add, run } = setup()
+  const a = add('blood', -12)
+  const initial = a.phase
+  const near = add('walker', -41),
+    far = add('walker', -81)
+  near.sleeping = far.sleeping = true
+  let calls = 0
+  const collect = (e) => {
+    if (e.detail === 'bloodRoar') calls++
+  }
+  bus.addEventListener('sound', collect)
+  try {
+    run(0.23)
+    assert.equal(a.max, 450)
+    assert.ok(a.roar > 0 && !calls && !near.aggro)
+    run(0.31)
+    assert.equal(calls, 1)
+    assert.ok(near.aggro > 10 && !near.sleeping && !far.aggro)
+    assert.equal(a.z, -12)
+    assert.ok(a.rig.bones.jaw.rotation.x > 0)
+    run(1.55)
+    assert.ok(a.roar > 0 && a.z === -12)
+    run(0.75)
+    assert.ok(a.speed > 8.35 && a.max > 205 && a.z > -12 && a.phase > initial)
+    run(2.1)
+    assert.ok(p.health <= 70 && p.health > 0)
+    assert.equal(calls, 1)
+  } finally {
+    bus.removeEventListener('sound', collect)
+  }
+})
+test('the running claw attack carries forward while the player sprints away', () => {
+  const { p, add, run } = setup()
+  const a = add('blood', -4)
+  a.roarCooldown = 5
+  a.alert = 0
+  a.aggro = 8
+  p.sprint = true
+  for (let i = 0; i < 360 && p.health === 100; i++) {
+    p.z += 8.35 * dt
+    run(dt)
+  }
+  assert.ok(a.z > 10 && p.health < 71)
+})
+test('blood monster needs sight and cannot finish a rally once the player disappears', () => {
+  const { p, c, add, run, space } = setup()
+  space.box(0, 10, -4, 6, 4, 0.25, 'wall')
+  const a = add('blood', -9)
+  a.guard = true
+  run(0.1)
+  assert.ok(!a.roar)
+  a.z = -2
+  a.think = 0
+  run(0.2)
+  assert.ok(a.roar)
+  p.flying = true
+  c.ai.forgetPlayer()
+  run(2)
+  assert.ok(!a.rallied && !a.roar && !a.aggro && !a.action)
+  assert.equal(p.health, 100)
+})
 test('pistol aim stays during fire, lowers for reload and switches back to melee guard', () => {
   const { p, c, held, run } = setup()
   held.add('Block')
@@ -98,7 +189,7 @@ test('day/night populations, district density and preserved injury fraction', ()
     }, {})
   assert.deepEqual(counts(0), { walker: 70, runner: 22, spitter: 8 })
   assert.deepEqual(counts(1), { walker: 55, runner: 32, spitter: 13 })
-  assert.equal(district({ x: 21, z: -178 }).density, 0.85)
+  assert.equal(district({ x: 21, z: -178 }).density, 0.32)
   assert.equal(district({ x: 0, z: 0 }).density, 1)
   const { add, run } = setup(),
     a = add()
@@ -171,18 +262,93 @@ test('a single pool grows under the final body after knockback for all variants'
 
 test('each melee sequence sweeps targets once and spends stamina', () => {
   for (let i = 0; i < 3; i++)
-    for (let j = 0; j < 4; j++) {
+    for (let j = 0; j < 3; j++) {
       const { c, p, add, run } = setup()
       const a = add()
       c.slot = i
+      c.lastSlash = c.time
       c.combo = j
       a.stun = 5
       run(1.34, 'Attack')
       assert.equal(p.stamina, 100 - arsenal[i].cost)
       assert.ok(a.dead || a.health < 100, [i, j, a.health].join('/'))
-      assert.equal(c.combo, (j + 1) % 4)
+      assert.equal(c.combo, (j + 1) % 3)
       assert.equal(c.dirt[i], 0.24)
     }
+})
+test('a follow-up click during recovery survives every swing, with or without guard', () => {
+  for (const guard of [false, true]) {
+    for (let slot = 0; slot < 3; slot++)
+      for (let combo = 0; combo < 3; combo++) {
+        const { c, p, held, run, add } = setup()
+        c.slot = slot
+        if (guard) held.add('Block')
+        run(0.15)
+        assert.equal(p.blocking, guard)
+        c.combo = combo
+        c.lastSlash = c.time
+        const target = add('blood', -1.42)
+        target.stun = 10
+        c.ai.tick = () => {}
+        let contacts = 0
+        const hit = c.confirmHit.bind(c)
+        c.confirmHit = (h, w, d) => {
+          contacts++
+          hit(h, w, d)
+        }
+        run(0.06, 'Attack')
+        assert.equal(p.blocking, false)
+        run(1.5, 'Attack')
+        assert.equal(contacts, 2, [slot, combo, guard].join('/'))
+        assert.equal(p.blocking, guard)
+        assert.equal(p.stamina, 100 - 2 * arsenal[slot].cost)
+        assert.ok(!c.attack && !c.queue)
+      }
+  }
+})
+test('a new press cannot re-charge the released first swing', () => {
+  const { c, held, run } = setup()
+  held.add('Block')
+  run(0.05, 'Attack')
+  held.add('Attack')
+  run(0.14, 'Attack')
+  assert.ok(c.attack.t >= 0.17)
+  assert.ok(!c.attack.charged)
+})
+test('release and re-press within one tick split consecutive attacks even in guard', () => {
+  const { c, held, run } = setup()
+  held.add('Block')
+  held.add('Attack')
+  c.input.attackRelease = 0
+  run(dt, 'Attack')
+  c.input.attackRelease++
+  run(0.18, 'Attack')
+  assert.ok(c.attack.released && c.attack.t > 0.17 && !c.attack.charged)
+  assert.ok(c.queue)
+})
+test('aiming a pistol preserves an early follow-up click without auto fire', () => {
+  const { c, held, run } = setup()
+  held.add('Block')
+  run(0.6, 'Digit4')
+  run(dt, 'Attack')
+  run(0.1, 'Attack')
+  assert.equal(c.ammo, 14)
+  run(0.6)
+  assert.equal(c.ammo, 13)
+  assert.equal(c.zoom, 1)
+})
+test('an aimed target entering at blade contact is hit once, never through a wall', () => {
+  for (const wall of [false, true]) {
+    const { c, held, run, add, space } = setup()
+    held.add('Block')
+    c.ai.tick = () => {}
+    if (wall) space.box(0, 10, -0.55, 2, 2, 0.1, 'wall')
+    run(0.15, 'Attack')
+    const a = add('walker', -1.31)
+    run(0.5)
+    assert.equal(a.health < 100, !wall)
+    assert.equal(c.dirt[0], wall ? 0 : 0.24)
+  }
 })
 test('queue attack while equipping, reload and dry fire', () => {
   const { c, run } = setup()
@@ -260,6 +426,21 @@ test('cancel on release and loss of aim, search once per corpse', () => {
   run(1.5)
   assert.equal(c.inventory.version, n)
   assert.match(c.prompt, /Arandı/)
+})
+test('runner leap and follow-up keep striking distance without crowding the camera', () => {
+  for (const x of [0, 2]) {
+    const { p, run, add } = setup()
+    const a = add('runner', -3)
+    a.x = x
+    let closest = Infinity
+    for (let i = 0; i < 480; i++) {
+      run(dt)
+      closest = Math.min(closest, Math.hypot(a.x - p.x, a.z - p.z))
+      if (x === 0) assert.ok(Math.abs(a.x - p.x) < 0.05, 'braking triggered a sideways detour')
+    }
+    assert.ok(closest >= 1.25 && closest < 1.6, String(closest))
+    assert.ok(p.health < 84)
+  }
 })
 test('walkers and runners can reach and hurt player, but solid walls block attacks', () => {
   for (const type of ['walker', 'runner']) {

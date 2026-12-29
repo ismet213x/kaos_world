@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { HALF, SIZE, towns, farms, police, clamp, mix, smooth } from '../core/config.js'
+import { HALF, SIZE, lairs, towns, farms, police, clamp, mix, smooth } from '../core/config.js'
 import { materials } from '../core/assets.js'
 const step = 2.5,
   N = SIZE / step + 1
@@ -48,7 +48,7 @@ function curve(arr, loop = false) {
   )
   return c.getSpacedPoints(Math.ceil(c.getLength() / 1.6))
 }
-export const trails = farms.map((f) => {
+export const trails = [...farms, ...lairs].map((f) => {
   const end = new T.Vector3(f.x, f.h, f.z)
   const start = roads[0].reduce((a, b) => (a.distanceTo(end) < b.distanceTo(end) ? a : b))
   return curve([start.toArray(), [(start.x + f.x) / 2 + 17, f.h, (start.z + f.z) / 2 + 25], end.toArray()])
@@ -123,6 +123,10 @@ export function generate() {
           level,
           weight * (town || d <= 0 ? 1 : Math.max(smooth(1 - d / 20), smooth((roadDist[k] - 6) / 11))),
         )
+      }
+      for (const site of lairs) {
+        const d = Math.hypot(x-site.x,z-site.z)
+        if (d < 78) y = mix(y, site.h, smooth((78-d)/46))
       }
       grid[k] = y
     }

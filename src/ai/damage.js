@@ -3,7 +3,7 @@ import { V } from '../combat/queries.js'
 import { emit, state } from '../core/state.js'
 import { joint, part } from './shapes.js'
 import { impulse, limbRoot } from './rig.js'
-export const hp = { walker: 100, runner: 80, spitter: 90, reaper: 205 }
+export const hp = { walker: 100, runner: 80, spitter: 90, reaper: 205, blood: 450 }
 export function maxHealth(a, night) {
   return hp[a.type] * (1 + 0.9 * night)
 }
@@ -108,7 +108,7 @@ export function knockOff(a, zone, vector, fx, heavy = false, distal = false) {
         ? 0x7d6557
         : model === 'spitter'
           ? 0x935643
-          : model === 'civilian'
+          : model === 'blood'
             ? leg
               ? 0x454738
               : 0x827961
@@ -139,7 +139,7 @@ export function knockOff(a, zone, vector, fx, heavy = false, distal = false) {
 }
 export function hit(a, zone, point, vector, weapon, fx, night, range, distal = false) {
   if (a.missing[zone]) return
-  const gun = weapon.id === 'pistol',
+  const gun = !!weapon.magazine || weapon.id === 'pistol' || weapon.id === 'bow',
     fist = weapon.id === 'fists',
     heavy = weapon.heavy,
     mace = weapon.id === 'mace'
@@ -186,7 +186,7 @@ export function hit(a, zone, point, vector, weapon, fx, night, range, distal = f
       const fraction = a.limbIntegrity[zone] / base
       const weakened = fraction < 0.99 || before < 0.42
       const lethal = a.health <= 0
-      const critical = gun && zone === 'head' && lethal && (range <= 7 || weakened)
+      const critical = gun && weapon.id !== 'bow' && zone === 'head' && lethal && (range <= 7 || weakened)
       const brute = mace && (heavy || (zone === 'head' && lethal))
       const strength =
         (weapon.wear * (corpse ? 1.55 : heavy ? 1.65 : 1) * (gun && range > 7 ? 0.83 : 1)) /
@@ -252,9 +252,21 @@ export function hit(a, zone, point, vector, weapon, fx, night, range, distal = f
   // Knockback is a standing stagger. Preserve real jump velocity and horizontal push.
   if (a.knock) a.stun = Math.max(a.stun, a.knock)
   a.aggro = 8
-  emit('sound', fist ? 'blunt' : zone === 'head' ? 'critical' : weapon.id === 'machete' ? 'slice' : 'impact')
+  emit(
+    'sound',
+    weapon.id === 'bow'
+      ? 'arrowHit'
+      : fist
+        ? 'blunt'
+        : zone === 'head'
+          ? 'critical'
+          : weapon.id === 'machete'
+            ? 'slice'
+            : 'impact',
+  )
   if (fist && (heavy || zone === 'head')) emit('sound', 'critical')
   if (a.health <= 0) {
+    a.roar = 0
     a.dead = true
     a.knock = 0
     a.age = 0

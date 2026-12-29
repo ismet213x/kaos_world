@@ -2,7 +2,7 @@ import * as T from 'three'
 import { random } from '../core/config.js'
 import { materials } from '../core/assets.js'
 
-function decal(kind) {
+export function decal(kind) {
   const c = document.createElement('canvas')
   c.width = c.height = 192
   const g = c.getContext('2d'),
@@ -32,7 +32,13 @@ function decal(kind) {
       g.translate(96 + Math.cos(a) * r, 96 + Math.sin(a) * r)
       g.rotate(a)
     }
-    g.fillStyle = paper ? '#dad0b6' : peel ? '#5549392f' : boot ? '#21170823' : '#301c0e18'
+    g.fillStyle = paper
+      ? ['#baae94', '#aa9d88', '#c8bfa6'][i % 3]
+      : peel
+        ? '#5549392f'
+        : boot
+          ? '#21170823'
+          : '#301c0e18'
     if (paper) {
       g.beginPath()
       g.moveTo(-9, -16)
@@ -67,7 +73,7 @@ export function mark(b, kind, x, y, z, w, d, rx = -Math.PI / 2, ry = 0) {
   if (typeof document === 'undefined') return
   materials[kind] ??= decal(kind)
   const old = b.range
-  b.range = 16
+  b.range = kind === 'contact' ? 25 : 16
   b.instance('plane', kind, x, y, z, w, d, 1, 0xffffff, ry, rx)
   b.range = old
 }
@@ -75,7 +81,7 @@ export function fixture(b, x, y, z, on) {
   b.box('metal', x, y - 0.29, z, 0.025, 0.29, 0.025, 0x443e33, false)
   b.instance('tube', 'metal', x, y - 0.325, z, 0.36, 0.081, 0.36, 0x51483d)
   b.instance('tube', on ? 'bulb' : 'plain', x, y - 0.412, z, 0.115, 0.105, 0.115, 0xffd197)
-  if (on) b.lamps.push({ x, y: y - 0.51, z, power: 8 })
+  if (on) b.lamps.push({ x, y: y - 0.57, z, power: 12, interior: true })
 }
 export function decorate(b, x, y, z, kind, i) {
   const range = b.range
@@ -86,13 +92,8 @@ export function decorate(b, x, y, z, kind, i) {
     home = kind === 'living' || kind === 'bedroom'
   const ceiling = police ? 4.49 : industrial ? 6.59 : 3.19
   const trim = (X, Y, Z, w, h, d, c, m = 'plain') => b.box(m, x + X, y + Y, z + Z, w, h, d, c, false)
-  fixture(
-    b,
-    x - (home ? 3.22 : 0.8),
-    y + ceiling,
-    z + (police ? 6.52 : 1.12),
-    police || shop || (x + z + i) % 3 === 0,
-  )
+  fixture(b, x - (home ? 3.22 : 0.8), y + ceiling, z + (police ? 6.52 : 1.12), true)
+  if (home) fixture(b, x + 2.18, y + ceiling, z - 2.66, true)
   mark(b, 'ring', x - 1.15, y + ceiling - 0.007, z + 3.17, 2.3, 1.65, Math.PI / 2)
   mark(b, 'boot', x + 0.11, y + 0.005, z + (police ? 8.3 : 4.52), 1.72, 2.38)
   if (police) {
@@ -121,7 +122,7 @@ export function decorate(b, x, y, z, kind, i) {
     mark(b, 'paper', x + 0.31, y + 0.006, z + 1.82, 2.5, 1.6)
   } else {
     // Small landscape print on the solid pier, away from the two side windows.
-    const pictureZ = home ? 1.04 : -1.04
+    const pictureZ = kind === 'living' ? 0.53 : home ? 1.04 : -1.04
     trim(-5.718, 1.52, pictureZ, 0.064, 1.05, 1.07, 0x563826, 'wood')
     trim(-5.681, 1.595, pictureZ, 0.016, 0.89, 0.96, 0xa49d82)
     trim(-5.67, 1.632, pictureZ, 0.014, 0.38, 0.93, 0x646e65)

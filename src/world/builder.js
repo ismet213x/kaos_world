@@ -1,3 +1,5 @@
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { mark } from './rooms.js'
 import { state } from '../core/state.js'
 import * as T from 'three'
 import { materials, meshes } from '../core/assets.js'
@@ -7,6 +9,14 @@ import { containerAnchors, clamp, VIEW_DISTANCE } from '../core/config.js'
 const cube = new T.BoxGeometry(),
   stone = new T.DodecahedronGeometry(1, 0),
   tube = new T.CylinderGeometry(0.5, 0.5, 1, 10)
+// All hinged leaves share a single pair of handles, including their raycast surface.
+const latch = new T.MeshStandardMaterial({ color: 0x524d43, roughness: 0.58, metalness: 0.68 })
+const handles = mergeGeometries(
+  [-1, 1].flatMap((side) => [
+    new T.CylinderGeometry(0.046, 0.046, 0.054, 12).rotateX(Math.PI / 2).translate(-0.096, 0, side * 0.073),
+    new T.CylinderGeometry(0.013, 0.018, 0.145, 10).rotateZ(Math.PI / 2).translate(-0.158, 0, side * 0.099),
+  ]),
+)
 const objects = {
   cushion: new RoundedBoxGeometry(1, 1, 1, 2, 0.12),
   cube,
@@ -78,6 +88,7 @@ export class Builder {
     const yaw = typeof turn === 'number' ? turn : turn ? Math.PI / 2 : 0
     const swap = Math.abs(Math.sin(yaw)) > 0.5
     // Tall route crates keep the existing parkour collider on a timber plinth.
+    if (id === 'crate') mark(this, 'contact', x, y + 0.013, z, w * 1.55, d * 1.61)
     const lift = id === 'crate' && h > 0.91 ? h - 0.84 : 0
     if (lift) this.box('wood', x, y, z, w, lift, d, 0x76614b, false)
     if (meshes[id])
@@ -173,7 +184,9 @@ export class Builder {
       for (let i = 0; i <= 8; i++) add('metal', (i * w) / 8, 1.15, 0.046, 2.3, 0.075, 0x706965)
       for (const h of [0.14, 1, 2.17]) add('metal', w / 2, h, w, 0.08, 0.09, 0x827564)
     } else add(locked ? 'metal' : 'wood', w / 2, 1.15, w, 2.3, 0.11, locked ? 0x655950 : 0xa38b74)
-    add('plain', w - 0.17, 1, 0.16, 0.08, 0.23, 0xf5a533)
+    const handle = new T.Mesh(handles, latch)
+    handle.position.set(w, 1, 0)
+    pivot.add(handle)
     this.scene.add(pivot)
     this.levels.push([pivot, x, z, 57])
     const door = {
@@ -195,7 +208,7 @@ export class Builder {
   }
   pose(o, f) {
     o.t = f
-    o.pivot.rotation.y = (o.swing * (f * Math.PI)) / 2
+    o.pivot.rotation.y = (o.swing * (f * f * (3 - 2 * f) * Math.PI)) / 2
     const x0 = o.x - o.w / 2,
       x1 = x0 + Math.cos(o.pivot.rotation.y) * o.w,
       z0 = o.z - Math.sin(o.pivot.rotation.y) * o.w
@@ -209,21 +222,17 @@ export class Builder {
   updateDoors(dt, p) {
     for (const o of this.space.doors) {
       const target = +o.open
-      if (o.t === target) continue
-      const prev = o.t
-      this.pose(o, clamp(prev + Math.sign(target - prev) * dt * 2.8))
+      if (o.t === target && !o.body.passPlayer) continue
+      this.pose(o, clamp(o.t + Math.sign(target - o.t) * dt * 2.8))
       const b = o.body
-      if (
-        p.y < b.top &&
-        p.y + 1.7 > b.y &&
-        p.x > b.x0 - 0.32 &&
-        p.x < b.x1 + 0.32 &&
-        p.z > b.z0 - 0.32 &&
-        p.z < b.z1 + 0.32
-      ) {
-        this.pose(o, prev)
-        o.open = !o.open
-      }
+      b.passPlayer =
+        o.t !== target ||
+        (p.y < b.top &&
+          p.y + 1.8 > b.y &&
+          p.x > b.x0 - 0.33 &&
+          p.x < b.x1 + 0.33 &&
+          p.z > b.z0 - 0.33 &&
+          p.z < b.z1 + 0.33)
     }
   }
   ladder(x, y, z, top, dir = -1, inside = false) {
@@ -294,35 +303,73 @@ export class Builder {
       if (t >= 0.34) this.activeBars.delete(bar)
     }
   }
-  cull(x, z) {
+  details = []
+  frustum = new T.Frustum()
+  projection = new T.Matrix4()
+  bounds = new T.Sphere()
+  cull(x, z, camera) {
+    this.cullCells(x, z)
+    // Cull individual nearby models, even while turning in place. Keep
+    // off-screen shadow casters available to the light's separate frustum.
+    if (camera) {
+      camera.updateMatrixWorld()
+      this.frustum.setFromProjectionMatrix(
+        this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      )
+    }
+    for (const o of this.details) {
+      const src = o.userData.detailMatrices
+      const frustum = camera && !o.castShadow ? this.frustum : null
+      if (frustum && !frustum.intersectsSphere(o.boundingSphere)) {
+        o.visible = false
+        continue
+      }
+      this.filterInstances(o, src, x, z, frustum)
+    }
+  }
+  cullCells(x, z) {
     if (this.quality === state.quality && (x - this.lastX) ** 2 + (z - this.lastZ) ** 2 < 0.36) return
     this.quality = state.quality
     this.lastX = x
     this.lastZ = z
     this.lod?.(x, z)
+    this.details.length = 0
     for (const [o, a, b, r, min = 0] of this.levels) {
       const d = (a - x) ** 2 + (b - z) ** 2
-      const range = r + (state.quality === 'high' ? o.userData.outerRange || 0 : 0)
+      const range =
+        state.quality === 'ultraLow' && min === 0
+          ? Math.min(r, 68 + (o.boundingSphere?.radius || 24))
+          : r + (state.quality === 'high' ? o.userData.outerRange || 0 : 0)
       o.visible = !o.userData.disabled && d < range * range && d >= min * min
-      const src = o.userData.detailMatrices
-      if (!o.visible || !src) continue
-      const radius = o.userData.detailRange,
-        attr = o.instanceMatrix,
-        dst = attr.array
-      let count = 0,
-        dirty = false
-      for (let i = 0; i < src.length; i += 16) {
-        if ((src[i + 12] - x) ** 2 + (src[i + 14] - z) ** 2 > radius * radius) continue
-        const k = count++ * 16
-        for (let j = 0; j < 16; j++) {
-          if (dst[k + j] === src[i + j]) continue
-          dst[k + j] = src[i + j]
-          dirty = true
-        }
-      }
-      o.count = count
-      o.visible = count > 0
-      if (dirty) attr.needsUpdate = true
+      if (o.visible && o.userData.detailMatrices) this.details.push(o)
     }
+  }
+  filterInstances(o, src, x, z, frustum) {
+    const radius = o.userData.detailRange,
+      attr = o.instanceMatrix,
+      dst = attr.array
+    let count = 0,
+      dirty = false
+    for (let i = 0; i < src.length; i += 16) {
+      if ((src[i + 12] - x) ** 2 + (src[i + 14] - z) ** 2 > radius * radius) continue
+      if (frustum) {
+        // Loaded props are normalized to a unit box with the origin at the sole.
+        const halfHeight = src[i + 5] * 0.5
+        this.bounds.center.set(src[i + 12], src[i + 13] + halfHeight, src[i + 14])
+        this.bounds.radius =
+          0.5 *
+          Math.sqrt(src[i] ** 2 + src[i + 2] ** 2 + src[i + 5] ** 2 + src[i + 8] ** 2 + src[i + 10] ** 2)
+        if (!frustum.intersectsSphere(this.bounds)) continue
+      }
+      const k = count++ * 16
+      for (let j = 0; j < 16; j++) {
+        if (dst[k + j] === src[i + j]) continue
+        dst[k + j] = src[i + j]
+        dirty = true
+      }
+    }
+    o.count = count
+    o.visible = count > 0
+    if (dirty) attr.needsUpdate = true
   }
 }

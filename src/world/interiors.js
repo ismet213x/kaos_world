@@ -22,7 +22,7 @@ const storage = new Set([
 const pi = Math.PI
 export function furnish(b, x, y, z, zone, room, tier = 1) {
   function place(type, X, Z, w, h, d, m = 'wood', t = 0xaa9074, dy = 0, solid = true, yaw = 0) {
-    if (dy < 0.01 && solid) mark(b, 'contact', x + X, y + 0.018, z + Z, w * 1.45, d * 1.45)
+    if (dy < 0.01 && solid && m !== '@crate') mark(b, 'contact', x + X, y + 0.018, z + Z, w * 1.45, d * 1.45)
     if (storage.has(type)) b.anchor(x + X, y + dy + h, z + Z, zone, room, type, tier)
     if (m.startsWith('@')) b.prop(m.slice(1), x + X, y + dy, z + Z, w, h, d, solid, yaw)
     else if (type === 'pillow' || type === 'mattress') {
@@ -164,6 +164,7 @@ export function furnish(b, x, y, z, zone, room, tier = 1) {
   }
   function rack(X, Z, w = 2) {
     mark(b, 'contact', x + X, y + 0.012, z + Z, w * 1.4, 0.95)
+    mark(b, 'contact', x + X, y + 0.012, z + Z, w * 1.39, 1.09)
     // Open display shelving is scenery. Only the armory mounts carry weapons.
     for (const end of [-1, 1])
       for (const edge of [-1, 1])
@@ -184,7 +185,9 @@ export function furnish(b, x, y, z, zone, room, tier = 1) {
       const old = b.range
       b.range = 22
       for (let i = -1; i <= 1; i++) {
-        const centre = x + X + i * w * 0.288
+        const seed = Math.sin(x * 2.31 + X + Z + z * 0.86 + i * 37 + h * 84)
+        if (seed > 0.85 && i !== 0) continue
+        const centre = x + X + i * w * 0.288 + 0.048 * seed
         if ((room === 'living' || room === 'office') && i !== 1) {
           for (let j = -2; j <= 2; j++) {
             const height = 0.24 + 0.038 * ((i + j + 5) % 4)
@@ -216,19 +219,31 @@ export function furnish(b, x, y, z, zone, room, tier = 1) {
           const count = room === 'market' && i === 0 ? 3 : 1
           for (let j = 0; j < count; j++) {
             const cx = centre + j * 0.108 - (count - 1) * 0.054,
-              H = 0.184 + 0.061 * ((i + 2 + j + Math.floor(h * 3)) % 3)
+              H = 0.184 + seed * 0.042 + 0.061 * ((i + 2 + j + Math.floor(h * 3)) % 3)
             b.box(
               'wall',
               cx,
               level,
-              z + Z,
+              z + Z + seed * 0.041,
               0.339 / count - 0.01,
               H,
               0.27,
-              [0xc4ad84, 0x768576, 0xa0654c][i + 1],
+              [0xaa936b, 0x788176, 0x965c44][(i + 1 + Math.floor(h * 3)) % 3],
               false,
+              seed * 0.17,
             )
-            b.box('plain', cx, level + H * 0.43, z + Z + 0.137, 0.167 / count, 0.067, 0.007, 0xe7d4ae, false)
+            b.box(
+              'plain',
+              cx + 0.137 * Math.sin(seed * 0.17),
+              level + H * 0.43,
+              z + Z + 0.137 + seed * 0.041,
+              0.147 / count,
+              0.054,
+              0.007,
+              0xb7ac96,
+              false,
+              seed * 0.17,
+            )
           }
         }
       }
@@ -247,8 +262,39 @@ export function furnish(b, x, y, z, zone, room, tier = 1) {
   }
   function table(X, Z, w = 1.6, m = 'veneer', height = 0.76, d = 0.78) {
     mark(b, 'contact', x + X, y + 0.017, z + Z, w * 1.47, d * 1.6)
-    const top = 0.085
-    b.box(m, x + X, y + height - top, z + Z, w, top, d, 0xb49a79, false)
+    const top = 0.074
+    if (m === 'veneer')
+      b.box('wood', x + X, y + height - 0.014, z + Z, w + 0.012, 0.014, d + 0.01, 0xa88b6f, false)
+    if (m === 'veneer') {
+      for (const s of [-1, 1]) {
+        b.box(
+          'wood',
+          x + X,
+          y + height - 0.108,
+          z + Z + s * (d / 2 - 0.043),
+          w - 0.07,
+          0.045,
+          0.046,
+          0x765539,
+          false,
+        )
+        b.box(
+          'wood',
+          x + X + s * (w / 2 - 0.051),
+          y + height - 0.148,
+          z + Z,
+          0.073,
+          0.08,
+          d - 0.155,
+          0x926e48,
+          false,
+        )
+      }
+    }
+    b.box(m, x + X, y + height - top, z + Z, w, m === 'veneer' ? top - 0.014 : top, d, 0xa78966, false)
+    for (const sx of [-1, 1])
+      for (const sz of [-1, 1])
+        mark(b, 'contact', x + X + sx * (w / 2 - 0.092), y + 0.019, z + Z + sz * (d / 2 - 0.09), 0.38, 0.34)
     for (const s of [-1, 1])
       for (const q of [-1, 1])
         b.box(
@@ -269,6 +315,62 @@ export function furnish(b, x, y, z, zone, room, tier = 1) {
   }
   return { place, rack, bed, table }
 }
+function bathtub(b, x, y, z, accent) {
+  // One solid footprint, with a recessed enamel basin and wall shower.
+  b.space.box(x, y, z, 0.73, 0.52, 1.88, 'tile')
+  b.box('enamel', x, y, z, 0.73, 0.25, 1.88, 0xa6afa5, false)
+  for (const s of [-1, 1]) {
+    b.box('enamel', x + s * 0.3275, y + 0.25, z, 0.075, 0.27, 1.88, 0xd9d6c6, false)
+    b.box('enamel', x, y + 0.25, z + s * 0.895, 0.58, 0.27, 0.09, 0xd9d6c6, false)
+  }
+  const old = b.range
+  b.range = 22
+  const metal = 0x665d50
+  b.box('tile', x + 0.38, y + 0.1, z, 0.022, 2.11, 2.02, 0x98a9a4, false)
+  b.box('tile', x + 0.366, y + 1.68, z, 0.012, 0.078, 2.02, accent, false)
+  b.instance('tube', 'hardware', x, y + 0.254, z - 0.56, 0.07, 0.008, 0.07, metal)
+  b.instance('tube', 'hardware', x + 0.321, y + 1.45, z - 0.56, 0.026, 1.41, 0.026, metal)
+  b.box('hardware', x + 0.312, y + 0.705, z - 0.56, 0.12, 0.07, 0.34, metal, false)
+  b.box('hardware', x + 0.191, y + 0.706, z - 0.56, 0.24, 0.038, 0.05, metal, false)
+  b.box('hardware', x + 0.166, y + 2.13, z - 0.56, 0.33, 0.03, 0.03, metal, false)
+  b.instance('tube', 'hardware', x + 0.02, y + 2.11, z - 0.56, 0.176, 0.042, 0.176, metal)
+  b.range = old
+}
+
+function sittingRoomDetails(b, x, y, z, accent, alternate) {
+  const old = b.range
+  b.range = 22
+  // Pleated panels stay clear of the boarded window and the armchair.
+  b.box('hardware', x - 5.66, y + 2.39, z + 2.55, 0.034, 0.034, 2.46, 0x574533, false)
+  for (const s of [-1, 1]) {
+    for (let j = 0; j < 5; j++)
+      b.box(
+        'textile',
+        x - 5.66 + 0.026 * (j % 2),
+        y + 0.84,
+        z + 2.55 + s * (0.79 + j * 0.088),
+        0.054,
+        1.56,
+        0.109,
+        accent,
+        false,
+        s * (j % 2 ? 0.47 : -0.47),
+      )
+  }
+  for (let i = 0; i < (alternate ? 1 : 2); i++) {
+    const top = y + 0.46 + 0.042 * i
+    const rot = i ? 0.21 : -0.14
+    b.box('veneer', x - 3.44, top, z + 2.69, 0.223, 0.04, 0.292, i ? 0x665741 : 0x465453, false, rot)
+    b.box('plain', x - 3.44, top + 0.006, z + 2.69, 0.225, 0.027, 0.294, 0xb9ab8d, false, rot)
+  }
+  const tableZ = z + (alternate ? -0.98 : -1.51)
+  b.instance('tube', 'enamel', x + 2.01, y + 0.772, tableZ + 0.08, 0.27, 0.024, 0.27, 0xbfb69e)
+  b.instance('tube', 'enamel', x + 2.3, y + 0.817, tableZ, 0.098, 0.114, 0.098, accent)
+  b.instance('tube', 'hardware', x + 2.3, y + 0.875, tableZ, 0.081, 0.004, 0.081, 0x322926)
+  b.box('enamel', x + 2.359, y + 0.789, tableZ, 0.038, 0.052, 0.018, accent, false)
+  b.range = old
+}
+
 export function homeInterior(b, x, y, z, zone, i, floors) {
   // Keep the central north/south route, the east stair landing and the
   // north-west hatch clear. All dimensions below are in the house's local frame.
@@ -317,12 +419,15 @@ export function homeInterior(b, x, y, z, zone, i, floors) {
   }
   if (shop) {
     const offset = alternate ? 0.52 : 0
-    for (const Z of [-3.74, -1.17, 0.45, 3.98]) rack(-3.7 + offset, Z, 2.65)
-    table(1.96, 1.42, 1.89, 'enamel')
-    place('terminal', 2.3, 1.44, 0.43, 0.35, 0.34, 'hardware', 0x404840, 0.76)
+    for (const Z of [-5.32, -2.32, 0.56, 5.29]) rack(-3.7 + offset, Z, 2.65)
+    table(2.13, 1.58, 1.68, 'wood')
+    b.box('hardware', x + 2.28, y + 0.765, z + 1.81, 0.391, 0.021, 0.151, 0x786f5e, false)
+    for (let j = 0; j < 4; j++)
+      b.box('plain', x + 2.28, y + 0.787, z + 1.757 + j * 0.035, 0.34, 0.008, 0.026, 0x3e3a35, false)
+    place('terminal', 2.3, 1.44, 0.43, 0.35, 0.34, 'hardware', 0x53534b, 0.76)
     place('container', 2.57, 3.92, 0.68, 0.72, 0.6, '@box')
     rack(1.95, -4.97, 1.88)
-    place('crate', 1.8, -1.36, 1.21, 0.73, 0.82, '@crate')
+    place('crate', 2.63, -2.58, 1.21, 0.73, 0.82, '@crate')
     return
   }
   if (i) {
@@ -342,8 +447,8 @@ export function homeInterior(b, x, y, z, zone, i, floors) {
     wall(2.165, 3.285, 2.2, 0.15)
     wall(2.165, -0.035, 2.2, 0.15)
     b.box('tile', x + 2.16, y + 0.001, z + 1.62, 1.9, 0.007, 3.16, 0xb4c0ba, false)
-    place('bath', 2.72, 1.11, 0.73, 0.52, 1.88, 'tile', 0xd3cebd)
-    b.box('enamel', x + 2.72, y + 0.519, z + 1.11, 0.6, 0.024, 1.7, 0x798986, false)
+    bathtub(b, x + 2.72, y + 0.008, z + 1.11, accent)
+    rug(0, 1.55, 1.28, 3.65)
     place('sink', 1.89, 2.87, 0.75, 0.99, 0.52, '@sink', 0, 0.008, true, pi)
     place('mirror', 1.89, 3.18, 0.79, 0.82, 0.036, 'glass', 0x7d8e92, 1.15, false)
     if (floors >= 3) {
@@ -402,6 +507,7 @@ export function homeInterior(b, x, y, z, zone, i, floors) {
   kitchen.place('cabinet', 1.7, -5.49, 1.32, 0.67, 0.44, 'enamel', kitchenTone, 1.54)
   kitchen.place('bin', 1.24, -3.8, 0.56, 0.8, 0.57, '@bin', 0, 0.007)
   kitchen.table(2.1, alternate ? -0.98 : -1.51, 1.51)
+  sittingRoomDetails(b, x, y, z, accent, alternate)
   kitchen.place('chair', 1.99, alternate ? -0.12 : -0.65, 0.52, 0.46, 0.49, 'veneer')
   if (variant === 1 || variant === 4) {
     b.instance('cube', 'veneer', x + 2.74, y + 0.255, z + 0.48, 0.48, 0.52, 0.074, 0x775845, 0.22)
@@ -427,7 +533,7 @@ export function workshop(b, x, y, z, zone) {
   const alternate = Math.round(x + z) % 3 === 0
   table(-3.62, alternate ? 3.31 : 2.45, 3, 'hardware')
   place('locker', -5.15, -1.01, 0.76, 1.89, 0.73, 'hardware', 0x71796d)
-  rack(-3.48, alternate ? 0.52 : -0.2, 3.62)
+  rack(-3.48, -5.32, 3.62)
   rack(1.68, -5.31, 1.48)
   for (let i = 0; i < 3; i++) place('tyre', 4.8, 4, 0.87, 0.27, 0.87, '@tyre', 0, i * 0.27)
   place('stove', -5.12, 4.88, 0.72, 1, 0.72, '@fire')

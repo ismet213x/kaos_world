@@ -44,7 +44,9 @@ export function createRenderer() {
   let scale = 1,
     quality = 'medium'
   const ratio = () =>
-    Math.min(2, devicePixelRatio * (quality === 'high' ? 1.22 : 1)) * (quality === 'low' ? 0.7 : 1) * scale
+    Math.min(2, devicePixelRatio * (quality === 'high' ? 1.22 : 1)) *
+    (quality === 'ultraLow' ? 0.51 : quality === 'low' ? 0.7 : 1) *
+    scale
   const budget = frameBudget((value) => {
     scale = value
     renderer.setPixelRatio(ratio())
@@ -56,9 +58,17 @@ export function createRenderer() {
     camera.updateProjectionMatrix()
   }
   function adapt(dt, playing) {
+    const base =
+      state.quality === 'ultraLow'
+        ? 68
+        : state.quality === 'low'
+          ? 105
+          : state.quality === 'high'
+            ? 200
+            : VIEW_DISTANCE
+    camera.far = base
     if (quality !== state.quality) {
       quality = state.quality
-      camera.far = quality === 'low' ? 105 : quality === 'high' ? 200 : VIEW_DISTANCE
       renderer.domElement.style.filter = quality === 'low' ? 'saturate(0.74)' : ''
       resize()
     }

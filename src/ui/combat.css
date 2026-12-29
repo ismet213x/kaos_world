@@ -94,3 +94,17 @@
     row-gap: 0.25em;
   }
 }
+#tension {
+  position: absolute;
+  left: calc(50% - 37px);
+  top: calc(50% + 34px);
+  width: 74px;
+  height: 4px;
+  accent-color: #efc26c;
+}
+#tension::-webkit-progress-value {
+  background: #efc26c;
+}
+#tension::-webkit-progress-bar {
+  background: #12160dc9;
+}

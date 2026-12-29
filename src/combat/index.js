@@ -1,8 +1,10 @@
+import { scatter, pumpTick, shellTime } from './shotgun.js'
 import { AI, label } from '../ai/index.js'
 import { Effects } from './effects.js'
 import { ViewModel } from './viewmodel.js'
 import { V, aim, eyes, trace } from './queries.js'
-import { arsenal, swing } from './weapons.js'
+import { Arrows } from './arrows.js'
+import { weaponSlots, swing } from './weapons.js'
 import { Inventory, db, searchCorpse } from '../inventory/index.js'
 import { Loot } from '../inventory/loot.js'
 import { beginPunch, punchTick } from './fists.js'
@@ -16,12 +18,15 @@ export class Combat {
     this.p = player
     this.input = input
     this.camera = camera
+    this.arrows = new Arrows(scene)
     this.fx = new Effects(world.space, player)
     this.ai = new AI({ world, player, scene, camera, fx: this.fx })
     this.inventory = new Inventory()
     this.lootWorld = new Loot(world, this)
+    player.doorHit = () => trace(this.space, this.origin(), this.direction(), 2.55)
     player.lootFocus = (e) => {
-      if (!e && this.time < this.nextFocus && !input.down('KeyE')) return !!this.lootWorld.focus
+      if (!e && this.time < this.nextFocus && !this.lootWorld.focus?.locked && !input.down('KeyE'))
+        return !!this.lootWorld.focus
       this.nextFocus = this.time + 0.04
       return this.lootWorld.check(e)
     }
@@ -42,6 +47,8 @@ export class Combat {
     this.reset()
   }
   reset() {
+    this.arrows.clear()
+    this.drawAmount = 0
     this.nextFocus = this.nextBody = 0
     this.ai.reset()
     this.fx.clear()
@@ -64,6 +71,11 @@ export class Combat {
       equip: 0,
       reload: 0,
       cool: 0,
+      pumpReady: 0,
+      ejection: null,
+      lastSlash: -5,
+      chainNext: false,
+      reloadPending: false,
 
       combo: 0,
       attack: null,
@@ -71,7 +83,7 @@ export class Combat {
       flash: 0,
       recoil: 0,
       twist: 0,
-      dirt: [0, 0, 0, 0, 0],
+      dirt: Array(weaponSlots.length).fill(0),
       confirm: 0,
       killed: false,
       search: 0,
@@ -91,10 +103,19 @@ export class Combat {
     return this.active?.ammo || 0
   }
   set ammo(n) {
-    if (this.active?.id === 'pistol') this.active.ammo = n
+    if (this.magazineSize && this.active) this.active.ammo = n
+  }
+  get magazineSize() {
+    return weaponSlots[this.slot]?.magazine
+  }
+  get bow() {
+    return this.active?.id === 'bow'
+  }
+  get shotgun() {
+    return this.active?.id === 'shotgun'
   }
   get reserve() {
-    return this.inventory.count('ammo')
+    return this.inventory.count(weaponSlots[this.slot]?.ammoId ?? 'ammo')
   }
   say(text, duration = 3.4) {
     if (!text) return
@@ -102,8 +123,11 @@ export class Combat {
     if (this.messages.length > 6) this.messages.pop()
   }
   cancel() {
+    this.drawAmount = 0
     this.attack = null
     this.combo = 0
+    this.chainNext = false
+    this.reloadPending = false
     this.lastPunch = -5
     this.queue = 0
     this.search = 0
@@ -126,12 +150,12 @@ export class Combat {
     if (i === this.requested) return
     this.cancel()
     this.requested = i
-    this.equip = 0.35
+    this.equip = 0.41
     this.reload = this.cool = 0
     emit('sound', 'draw')
   }
   weapon() {
-    const base = arsenal[this.slot]
+    const base = weaponSlots[this.slot]
     const factor = this.active?.durability === 0 ? 0.6 : 1
     return { ...base, damage: base.damage * factor, wear: base.wear * factor }
   }
@@ -166,8 +190,9 @@ export class Combat {
     this.crit = h.zone === 'head'
     this.killed = !wasDead && h.actor.dead
     const stats = this.lootWorld.stats
-    if (this.killed) {
+    if (this.killed && !h.actor.boss) {
       stats[h.actor.police ? 'police' : h.actor.type]++
+      if (h.actor.type === 'blood') this.say('Kan Yırtıcısı öldürüldü · ' + stats.blood)
       if (h.actor.type === 'reaper') this.say('Biçici öldürüldü · ' + stats.reaper)
     }
     if (this.crit && !wasDead) {
@@ -175,11 +200,13 @@ export class Combat {
       this.say('Kafa Vuruşu!')
     }
     emit('sound', 'confirm')
-    if (this.slot !== 3) {
+    if (!w.ammoId) {
       this.dirt[this.slot] = Math.min(1, this.dirt[this.slot] + (this.slot === 4 ? 0.12 : 0.24))
       if (this.active) this.active.dirt = this.dirt[this.slot]
       this.wear((this.slot + 1) * (w.heavy ? 1.1 : 0.6) + 0.55)
-      this.hitstop = w.id === 'fists' ? w.stop : 0.015
+      this.hitstop = w.stop
+      this.shake = Math.max(this.shake, w.stop * 3.5)
+      if (this.attack) this.attack.contact = true
     }
     if (!previous && h.actor.missing[h.zone] && h.zone !== 'sac') {
       stats.limbs++
@@ -197,23 +224,27 @@ export class Combat {
     }
     this.ammo--
     this.wear(0.45)
-    this.cool = 0.177
-    this.recoil = 1
+    this.cool = this.shotgun ? w.duration : 0.177
+    if (this.shotgun) this.pumpReady = this.time + this.cool
+    this.recoil = this.shotgun ? 1.45 : 1
     this.flash = 0.061
     this.twist = (Math.random() - 0.5) * 0.17
     const origin = this.origin(),
-      dir = this.direction(),
-      wall = trace(this.space, origin, dir, w.reach)
-    const h = this.ai.closest(origin, dir, wall.distance, false, 0, null, true)
-    if (h) this.confirmHit(h, w, dir)
-    else if (wall.material) this.fx.puff(wall.point, 0xffc35a, 9, dir.clone().negate(), 0.024, 0.31)
+      dir = this.direction()
     const q =
       this.camera?.quaternion ||
       new T.Quaternion().setFromEuler(new T.Euler(this.p.pitch, this.p.yaw, 0, 'YXZ'))
-    const start = origin.clone().add(new V(0.11, -0.093, -0.61).applyQuaternion(q))
+    const start = origin
+      .clone()
+      .add(new V(this.shotgun ? 0.05 : 0.11, -0.093, this.shotgun ? -0.92 : -0.61).applyQuaternion(q))
     this.lamp.position.copy(start)
-    this.lamp.intensity = 12
-    this.fx.tracer(start, h?.point || wall.point)
+    this.lamp.intensity = this.shotgun ? 36 : 12
+    if (this.shotgun) return scatter(this, w, origin, dir, q, start)
+    const wall = trace(this.space, origin, dir, w.reach)
+    const h = this.ai.closest(origin, dir, wall.distance, false, 0, null, true)
+    if (h) this.confirmHit(h, w, dir)
+    else if (wall.material) this.fx.puff(wall.point, 0xffc35a, 9, dir.clone().negate(), 0.024, 0.31)
+    this.fx.tracer(start, h?.point ?? wall.point)
     this.fx.puff(start, 0xb6ada3, 4, new V(0, 1, 0), 0.043, 0.33, -1)
     const shell = joint(
       null,
@@ -233,21 +264,27 @@ export class Combat {
       return
     }
     this.p.stamina -= w.cost
+    if (this.time - this.lastSlash > 0.65) this.combo = 0
+    const combo = this.combo
+    w.stop = [0.03, 0.033, 0.048][combo]
+    if (combo === 2) w.force *= 1.38
     this.attack = {
       weapon: w,
+      linked: this.chainNext,
       t: 0,
-      duration: w.duration * (this.combo === 3 ? 0.87 : 1),
+      duration: w.duration + [0, 0.04, 0.21][combo],
       combo: this.combo,
       tilt: (Math.random() - 0.5) * 0.089,
       hits: new Set(),
     }
-    this.combo = (this.combo + 1) % 4
+    this.chainNext = false
+    this.combo = (this.combo + 1) % 3
     emit('sound', w.id)
   }
   sweep(dt) {
     const a = this.attack,
       w = a.weapon
-    if (this.input.down('Attack') && !a.charged && a.t / a.duration < 0.2) {
+    if (!a.released && this.input.down('Attack') && !a.charged && a.t / a.duration < 0.2) {
       a.charge = (a.charge || 0) + dt
       if (a.charge < 0.31) {
         a.t = (a.duration * 0.18 * a.charge) / 0.31
@@ -258,8 +295,10 @@ export class Combat {
       this.p.stamina = Math.max(0, this.p.stamina - 6)
     }
     a.t += dt
-    const { active, f } = swing(a)
-    if (active && !a.hits.size) {
+    const { active, contactTime, f } = swing(a)
+    // Sample the centre ray across the contact frames, stopping at the
+    // first hit. Recheck cover every time, including during a combo.
+    if (active && !a.contact && contactTime <= 0.05) {
       const origin = this.origin(),
         ray = this.direction()
       const limit = trace(this.space, origin, ray, w.reach).distance
@@ -278,7 +317,14 @@ export class Combat {
       ((a.combo === 1 && w.id === 'mace') || (a.combo === 0 && w.id === 'pick'))
     )
       this.shake = 0.14
-    if (a.t >= a.duration) this.attack = null
+    if (
+      a.t >= a.duration ||
+      (this.queue && a.t >= a.duration * 0.76 && a.combo < 2 && this.p.stamina >= w.cost)
+    ) {
+      this.lastSlash = this.time
+      this.chainNext = a.t < a.duration
+      this.attack = null
+    }
   }
   loot(dt) {
     if (
@@ -357,16 +403,20 @@ export class Combat {
     if (p.ladder || p.mantle || p.rolling || input.down('KeyE') || input.down('KeyF')) {
       if (this.attack || this.queue || this.combo) this.cancel()
     }
-    for (const k of ['flash', 'cool', 'confirm', 'shake', 'queue', 'mist', 'severKick'])
+    // A queued follow-up belongs to this attack, even during a long
+    // finisher. Keep just one pending press until recovery releases it.
+    if (!this.attack) this.queue = Math.max(0, this.queue - dt)
+    for (const k of ['flash', 'cool', 'confirm', 'shake', 'mist', 'severKick'])
       this[k] = Math.max(0, this[k] - dt)
     if (!this.flash) this.lamp.intensity = 0
-    this.recoil *= Math.exp(-dt * 15)
+    pumpTick(this)
+    this.recoil *= Math.exp(-dt * (this.shotgun ? 9 : 15))
     for (let i = 0; i < 4; i++) if (input.take('Digit' + (i + 1))) this.switchTo(i)
     if (input.take('Next')) this.switchTo((this.requested + 1) % 4)
     if (input.take('Prev')) this.switchTo((this.requested + 3) % 4)
     if (this.equip > 0) {
       this.equip = Math.max(0, this.equip - dt)
-      if (this.equip < 0.175 && this.selected !== this.requested) {
+      if (this.equip <= 0.24 && this.selected !== this.requested) {
         const queue = this.queue
         this.selected = this.requested
         this.syncWeapon()
@@ -375,45 +425,79 @@ export class Combat {
     }
     const handling = input.down('KeyE') || input.down('KeyF') || p.wrap
     const swingNow = input.take('Attack')
-    if (swingNow && this.slot === 4 && this.equip < 0.175 && this.requested === this.selected) this.equip = 0
+    // A release and re-press can land between ticks, especially during hit-stop.
+    if (this.attack && (!input.down('Attack') || input.attackRelease !== this.attack.releaseId))
+      this.attack.released = true
+    if (swingNow && this.slot === 4 && this.equip <= 0.24 && this.requested === this.selected) this.equip = 0
     const busy = stowed || p.ladder || p.mantle || p.rolling || this.equip || handling
-    const reload = input.take('KeyR')
-    if (reload && !busy && this.slot === 3 && !this.reload && this.ammo < 15 && this.reserve) {
-      this.reload = 1.46
+    if (this.shotgun && swingNow && this.ammo) this.reload = 0
+    const requestedLoad = input.take('KeyR')
+    if (this.shotgun && requestedLoad && !busy && this.ejection) this.reloadPending = true
+    if (swingNow && this.ammo) this.reloadPending = false
+    const reload = !this.shotgun ? requestedLoad : !this.ejection && (requestedLoad || this.reloadPending)
+    if (reload || busy) this.reloadPending = false
+    if (
+      reload &&
+      !busy &&
+      this.magazineSize &&
+      !this.reload &&
+      this.ammo < this.magazineSize &&
+      this.reserve
+    ) {
+      this.reload = this.shotgun ? shellTime : 1.46
       emit('sound', 'mag')
     }
     if (this.reload) {
       const before = this.reload
       this.reload = Math.max(0, before - dt)
-      if (before > 0.32 && this.reload <= 0.32) emit('sound', 'rack')
+      if (!this.shotgun && before > 0.32 && this.reload <= 0.32) emit('sound', 'rack')
       if (!this.reload) {
-        const count = Math.min(15 - this.ammo, this.reserve)
+        const count = Math.min(this.magazineSize - this.ammo, this.reserve, this.shotgun ? 1 : Infinity)
         this.ammo += count
-        this.inventory.take('ammo', count)
+        this.inventory.take(weaponSlots[this.slot].ammoId, count)
+        if (this.shotgun) {
+          emit('sound', 'mag')
+          if (this.ammo < this.magazineSize && this.reserve) this.reload = shellTime
+        }
       }
     }
-    if (swingNow && !stowed && !handling && !p.ladder && !p.mantle && !p.rolling && !this.reload)
-      this.queue = this.equip + (this.slot === 4 ? 0.65 : 0.16)
+    if (swingNow && !this.bow && !stowed && !handling && !p.ladder && !p.mantle && !p.rolling && !this.reload)
+      this.queue = this.equip + (this.magazineSize ? 0.2 : 0.16)
     if (busy) {
       this.attack = null
       if (!this.equip) this.queue = 0
     }
+    if (this.shotgun) this.cool = Math.max(this.cool, this.pumpReady - this.time)
     if (!busy && this.queue && !this.cool && !this.attack && !this.reload) {
       this.queue = 0
-      if (this.slot === 3) this.fire()
+      if (this.magazineSize) this.fire()
       else if (this.slot === 4) beginPunch(this)
-      else this.startAttack(this.weapon())
+      else if (!this.bow) this.startAttack(this.weapon())
+      if (this.attack) this.attack.releaseId = input.attackRelease
     }
     if (this.attack?.punch) punchTick(this, dt)
     else if (this.attack) this.sweep(dt)
     this.block = p.blocking = !!(
       !busy &&
-      this.slot !== 3 &&
+      !this.magazineSize &&
+      !this.bow &&
       !this.attack &&
       input.down('Block') &&
       p.stamina > 3
     )
+    const tap = input.take('Block')
+    if (this.bow) {
+      if (busy || this.cool || !this.reserve) this.drawAmount = 0
+      else if (input.down('Block') || tap) {
+        if (!this.drawAmount) emit('sound', 'nock')
+        this.drawAmount = clamp(this.drawAmount + dt / 1.5)
+      } else if (this.drawAmount) {
+        this.arrows.launch(this, this.drawAmount)
+        this.drawAmount = 0
+      }
+    }
     this.ai.tick(dt)
+    this.arrows.tick(this, dt)
     this.loot(dt)
     if (!stowed && !this.attack && !this.reload && !this.equip && !p.wrap) this.lootWorld.interact(dt)
     else this.lootWorld.stop()
@@ -421,10 +505,13 @@ export class Combat {
       this.lootWorld.update()
       this.lastUpdate = this.time
     }
-    const aiming = this.slot === 3 && input.down('Block') && !busy && !this.reload && !this.search
+    const aiming =
+      (this.magazineSize || this.drawAmount) && input.down('Block') && !busy && !this.reload && !this.search
     this.aimTime = clamp(this.aimTime + dt * (aiming ? 5.5 : -8))
     this.zoom = smooth(this.aimTime)
-    if (this.slot === 3 && !this.ammo && !this.prompt && !this.reload) this.prompt = '[R] Doldur'
+    if (this.magazineSize && !this.ammo && !this.prompt && !this.reload)
+      this.prompt = this.reserve ? '[R] Doldur' : 'Mermi yok'
+    if (this.bow && !this.reserve && !this.prompt) this.prompt = 'Ok yok'
   }
   draw(dt, view) {
     this.model.update(dt, this.p, this, state.night, view.scene, view.camera)

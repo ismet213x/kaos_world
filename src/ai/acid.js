@@ -48,7 +48,7 @@ export class Acid {
     this.fx.puff(p, 0x94af45, 5, still, 0.46, 0.75, -0.6, 'vapor')
     const y = floorAt(this.space, p.x, p.y + 0.08, p.z)
     if (y < p.y - 3 || safeAt({ x: p.x, y, z: p.z })) return
-    const root = joint(null, p.x, y + 0.023, p.z)
+    const root = joint(null, p.x, y + 0.038, p.z)
     const h = (x, z) => floorAt(this.space, x, y + 0.35, z, 0.018)
     const dx = h(p.x - 0.31, p.z) - h(p.x + 0.31, p.z)
     const dz = h(p.x, p.z - 0.31) - h(p.x, p.z + 0.31)

@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { towns, police, farms, random } from '../core/config.js'
+import { buildLairs } from '../encounters/sites.js'
+import { lairs, towns, police, farms, random } from '../core/config.js'
 import { terrain, generate, roads, getTerrainHeight as H, nearRoad } from './terrain.js'
 import { details } from './details.js'
 import { Builder } from './builder.js'
@@ -135,6 +136,7 @@ function wilderness(b) {
     const x = p.x + vegetation() * 86 - 43,
       z = p.z + vegetation() * 86 - 43
     if (
+      lairs.some((s) => Math.hypot(x - s.x, z - s.z) < 35) ||
       nearRoad(x, z) < 7 ||
       [...towns, ...police, ...farms].some(
         (o) =>
@@ -145,8 +147,8 @@ function wilderness(b) {
       continue
     const size = 0.25 + vegetation() * 0.79
     for (let j = 0; j < 6; j++) {
-      const X = x + vegetation() * 1.45,
-        Z = z + vegetation() * 1.45,
+      const X = x + vegetation() * 2.42,
+        Z = z + vegetation() * 1.87,
         h = size * (0.52 + vegetation() * 0.48)
       b.instance(
         'stone',
@@ -155,9 +157,9 @@ function wilderness(b) {
         H(X, Z) + h * 0.08,
         Z,
         h * 0.65,
-        h * 0.62,
+        h * (0.32 + 0.12 * (j % 3)),
         h * 0.55,
-        j % 2 ? 0x887442 : 0x767346,
+        [0x72724f, 0x767769, 0x757557][j % 3],
         j,
         0,
         j,
@@ -170,6 +172,7 @@ function wilderness(b) {
       z = (rng() - 0.5) * 1440,
       y = H(x, z)
     if (
+      lairs.some((s) => Math.hypot(x - s.x, z - s.z) < 35) ||
       nearRoad(x, z) < 9 ||
       [...towns, ...police, ...farms].some(
         (p) =>
@@ -256,6 +259,7 @@ export function region(scene) {
   wilderness(b)
   skyline(b)
   details(b)
+  buildLairs(b)
   b.finish()
   return b
 }

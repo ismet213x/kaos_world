@@ -25,6 +25,11 @@ export const farms = [
   [-36, 418, 27],
   [310, 490, 48],
 ].map(([x, z, h]) => ({ x, z, h, zoneType: 'rural' }))
+export const arenaRadius = 17.84
+export const lairs = [
+  { id:'plague', name:'Zehir Sarnıcı', boss:'Veba Çağıran', x:-155, z:-92, h:22, color:'#b8ea55', guards:9, hp:1000 },
+  { id:'overlord', name:'Kül Hisarı', boss:'Kaos Lordu', x:220, z:-308, h:34, color:'#ff6147', guards:11, hp:1520 },
+]
 export const safeZones = [],
   containerAnchors = [],
   armoryRooms = []

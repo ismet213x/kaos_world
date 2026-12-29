@@ -1,5 +1,7 @@
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 export const files = {
+  bow: 'bow_and_arrow',
+  shotgun: 'shotgun',
   chair: 'armchair',
   cabinet: 'cupboard',
   crate: 'medieval_chest',
@@ -7,7 +9,7 @@ export const files = {
   tv: 'television_11',
   sofa: 'toska_armchair__sofa',
   human: 'zombie',
-  civilian: 'zombie_walk_test',
+  blood: 'bloodthirsty_zombie_monster',
   spitter: 'zombie_monster_walk',
   reaper: 'zombie_monster_slasher_necromorph',
 }

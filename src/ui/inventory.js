@@ -1,11 +1,15 @@
 import { db, recipes, usable } from '../inventory/index.js'
-import { arsenal } from '../combat/weapons.js'
+import { weaponSlots } from '../combat/weapons.js'
 import { el } from './ui.js'
 import { emit } from '../core/state.js'
 const paths = {
   machete: 'M5 31L18 20l4 4L9 36H5zM19 18L52 2Q48 14 36 19L24 23z',
   pick: 'M9 34L32 11l4 4L14 38zM13 3Q43 0 51 30L36 16l-6-5z',
   mace: 'M5 34L32 12l5 5L10 38zM28 8L36 9 38 2 48 3 54 12 47 15 45 23 35 21z',
+  bow: 'M7 34 Q40 32 48 4 L51 4 Q42 37 7 37Z M7 34L48 4 46 4 7 32Z M13 7L25 11 20 12 41 31 39 33 17 14 17 18Z',
+  arrow: 'M4 31L13 26 18 26 43 8 39 7 53 2 47 15 46 10 20 29 17 34 6 39 10 33Z',
+  shotgun: 'M1 23L15 18H25V14H54V17H35V19H49V23H33L31 21H25V26H20L18 22L14 24L3 31Z',
+  shells: 'M13 8H24V31H13ZM12 33H25V37H12ZM31 8H42V31H31ZM30 33H43V37H30Z',
   pistol: 'M5 7H52V16H32L28 24H19L16 35H5L10 17H5zM21 17L20 22H26L28 17Z',
   fists:
     'M12 11Q12 6 17 6L18 17H20L20 4Q24 1 27 4V17H29V3Q33 1 36 4V17H38V7Q43 6 44 10V23L39 29V35H17L16 29 8 21V15L10 14 16 20 28 20 28 18H12Z',
@@ -37,7 +41,7 @@ export function inventoryUI(c, play) {
   let index = 0
   function draw() {
     const selected = bag.slots[index]
-    el('capacity').textContent = bag.slots.filter(Boolean).length + ' / 20'
+    el('capacity').textContent = bag.slots.filter(Boolean).length + ' / ' + bag.slots.length
     el('pack').innerHTML = bag.slots
       .map((v, i) => {
         const b = v && db[v.id],
@@ -82,7 +86,7 @@ export function inventoryUI(c, play) {
     let body = '<h2>Boş yuva</h2><p>Bulduğun eşyalar burada saklanır.</p>'
     if (selected) {
       const b = db[selected.id],
-        w = arsenal[b.weapon]
+        w = weaponSlots[b.weapon]
       body =
         '<div class="rank' +
         b.rarity +
@@ -100,9 +104,9 @@ export function inventoryUI(c, play) {
         body +=
           '<div class="attributes">' +
           [
-            ['Hasar', Math.round(w.damage * (dur ? 1 : 0.6))],
+            ['Hasar', (w.id === 'shotgun' ? '13 × ' : '') + Math.round(w.damage * (dur ? 1 : 0.6))],
             ['Hız', (1 / (w.duration || 0.177)).toFixed(1) + '/sn'],
-            ['Uzuv Koparma', ['Orta', 'Yüksek', 'Çok yüksek', 'Orta'][b.weapon]],
+            ['Uzuv Koparma', ['Orta', 'Yüksek', 'Çok yüksek', 'Orta', null, 'Yok', 'Yüksek'][b.weapon]],
             ['Dayanıklılık', '%' + dur],
           ]
             .map(([k, v]) => '<div>' + k + '<b>' + v + '</b></div>')

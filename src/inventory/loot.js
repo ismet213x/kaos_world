@@ -22,7 +22,7 @@ function contents(a, r) {
     }
     if (room === 'office' && type === 'drawer') {
       if (police.some((p) => distance(a, p) < 20 && a.x < p.x)) result.push(item('key'))
-      if (r() < 0.12) result.push(item('pistol'))
+      if (r() < 0.16) result.push(item('pistol'))
     }
     return [...result, pick('bandage', 'cloth', 'metal'), item('ammo', 3 + Math.floor(r() * 8))]
   }
@@ -31,10 +31,10 @@ function contents(a, r) {
   if (room === 'workshop' || room === 'garage' || (room === 'street' && type === 'crate' && a.x > 300))
     return [item('metal', 3), pick('pick', 'pick', 'alcohol', 'metal')]
   if (room === 'kitchen') {
-    if (type === 'cabinet' && r() < 0.15) result.push(item('machete'))
+    if (type === 'cabinet' && r() < 0.21) result.push(item('machete'))
     return [...result, pick('food', 'water', 'alcohol')]
   }
-  if (type === 'crate' && r() < 0.14) return [item('machete')]
+  if (type === 'crate' && r() < 0.2) return [item('machete')]
   if (room === 'bedroom') return [r() < 0.08 ? item('ammo', 4) : pick('cloth', 'cloth', 'bandage')]
   return [r() < 0.06 ? item('bandage') : pick('cloth', 'metal', 'water', 'ammo')]
 }
@@ -55,6 +55,7 @@ function model(id) {
   const root = new T.Group()
   if (weapons[id]) {
     const mesh = weapons[id].clone()
+    if (id === 'bow') for (const part of mesh.children) part.morphTargetInfluences?.fill(0)
     mesh.position.set(0, 0, 0)
     mesh.scale.setScalar(1)
     if (id === 'pistol') {
@@ -64,6 +65,7 @@ function model(id) {
       if (mag) mag.position.y = 0
     }
     mesh.rotation.set(0, 0, id === 'pistol' ? 0 : Math.PI / 2)
+    if (id === 'shotgun') mesh.rotation.set(0, Math.PI / 2, Math.PI / 2)
     if (id === 'pistol') mesh.rotation.x = Math.PI / 2
     const bounds = new T.Box3().setFromObject(mesh)
     bounds.getCenter(mesh.position).negate()
@@ -142,6 +144,7 @@ export class Loot {
       runner: 0,
       spitter: 0,
       reaper: 0,
+      blood: 0,
       police: 0,
       head: 0,
       limbs: 0,
@@ -152,6 +155,7 @@ export class Loot {
     for (const d of this.space.doors) {
       d.open = d.initialOpen
       if (d.kind === 'lockedArmory') doorState(d, true)
+      d.body.passPlayer = false
       this.world.pose?.(d, +d.open)
     }
     for (const a of this.containers) {
@@ -161,15 +165,8 @@ export class Loot {
       a.guard = null
       a.marker = null
       const weapon = a.items.find((i) => db[i.id].weapon != null)
-      if (
-        a.route ||
-        a.starter ||
-        a.containerType === 'safe' ||
-        (weapon && a.containerType === 'weaponRack')
-      ) {
-        const g = (a.marker =
-          weapon && !a.route && a.containerType !== 'safe' ? model(weapon.id) : new T.Group())
-        if (!g.children.length) box(g, shine, 0, 0.022, 0, 0.72, 0.04, 0.105)
+      if (weapon && a.containerType === 'weaponRack') {
+        const g = (a.marker = model(weapon.id))
         g.position.set(a.x, a.y + 0.009, a.z)
         this.visuals.add(g)
       }
@@ -240,11 +237,11 @@ export class Loot {
   }
   target(p) {
     if (!this.near.length && !this.drops.length && !this.doors.some((d) => distance(d, p) < 4)) return
-    const pos = eyes(p),
-      dir = aim(p),
+    const pos = this.c.origin?.() ?? eyes(p),
+      dir = this.c.direction?.() ?? aim(p),
       hit = trace(this.space, pos, dir, 2.8)
     const door = this.doors.find((o) => o.locked && o.body === hit.solid)
-    if (door) return door
+    if (door && hit.distance <= 2.55) return door
     let focus,
       score = Infinity
     const test = (a, y, r, priority) => {
@@ -285,7 +282,7 @@ export class Loot {
       for (let x = -1; x <= 1; x++)
         for (let z = -1; z <= 1; z++) this.near.push(...(this.cells.get(key + x * 1000 + z) || []))
     }
-    this.focus = this.target(p)
+    this.focus = this.rewards?.target(p) ?? this.target(p)
     this.pressed = e
     return !!this.focus
   }
@@ -306,6 +303,8 @@ export class Loot {
       return
     }
     if (this.active !== a || !c.input.down('KeyE')) this.stop()
+    if (pressed) c.p.reachTime = 0.32
+    if (a.reward) return this.rewards.interact(a, pressed)
     if (a.loose) {
       c.prompt = '[E] Al — ' + (a.pouch ? 'Ganimet Çantası' : db[a.items[0].id].name)
       if (pressed) {
@@ -348,10 +347,7 @@ export class Loot {
     else {
       a.searched = true
       if (a.marker) this.visuals.remove(a.marker)
-      a.marker = new T.Group()
-      box(a.marker, colors[3], 0, 0.017, 0, 0.29, 0.025, 0.08).rotation.y = 0.68
-      a.marker.position.set(a.x, a.y + 0.01, a.z)
-      this.visuals.add(a.marker)
+      a.marker = null
       this.receive(a.items, a)
     }
     this.stop()

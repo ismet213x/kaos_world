@@ -1,4 +1,5 @@
 // Run after npm run build on a desktop with Chrome or Edge installed.
+import { castNames } from '../src/encounters/cast.js'
 import { files } from '../src/core/glb.js'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
@@ -20,6 +21,7 @@ try {
     args: ['--enable-unsafe-swiftshader'],
   })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  let roarLoads = 0
   const errors = [],
     glbs = []
   page.setDefaultTimeout(22000)
@@ -31,6 +33,7 @@ try {
     errors.push(e.message)
   })
   page.on('response', (r) => {
+    if (r.url().endsWith('/assets/audio/blood-roar.wav') && r.ok()) roarLoads++
     if (r.url().endsWith('.glb')) glbs.push(decodeURIComponent(r.url().split('/').pop()))
     if (r.status() >= 400) errors.push(r.url())
   })
@@ -42,7 +45,7 @@ try {
   await page.waitForSelector('#play:enabled')
   assert.deepEqual(
     glbs.sort(),
-    Object.values(files)
+    [...Object.values(files), ...castNames]
       .map((v) => v + '.glb')
       .sort(),
   )
@@ -65,16 +68,19 @@ try {
   await page.waitForFunction(() => !document.pointerLockElement)
   await page.click('[data-cell="0"]')
   await shot('bag')
-  assert.equal(await page.locator('.cell').count(), 20)
+  assert.equal(await page.locator('.cell').count(), 30)
   await press('i')
   await mode('play')
   await press('4')
   await page.waitForSelector('#slot3.active')
   await page.mouse.wheel(0, 100)
   await page.waitForSelector('#slot0.active')
+  const maxEnergy = await page.locator('#energy').evaluate((bar) => bar.max)
+  assert.equal(maxEnergy, 140)
+  const spent = page.waitForFunction((max) => document.querySelector('#energy').value < max, maxEnergy)
   await page.mouse.down()
   await page.mouse.up()
-  await page.waitForFunction(() => document.querySelector('#energy').value < 100)
+  await spent
   if (!production) {
     await page.waitForFunction(() => kaos.combat.ai.live.length >= 5)
     const drift = await page.evaluate(async () => {
@@ -128,14 +134,14 @@ try {
     await page.waitForFunction(() => document.querySelector('#weapon').textContent === 'Pala')
     await page.mouse.down()
     await page.mouse.up()
-    await page.waitForFunction(() => document.getElementById('energy').value < 98)
+    await page.waitForFunction((max) => document.getElementById('energy').value < max - 2, maxEnergy)
     await page.keyboard.down('Shift')
     await page.keyboard.down('w')
     if (!production) {
       await page.waitForFunction(() => kaos.combat.model.run > 0.95)
       await shot('sprint')
     }
-    await page.waitForFunction(() => document.getElementById('energy').value < 99)
+    await page.waitForFunction((max) => document.getElementById('energy').value < max - 1, maxEnergy)
     await press('Space')
     await page.keyboard.up('w')
     await page.keyboard.up('Shift')
@@ -335,6 +341,7 @@ try {
       ),
     )
   }
+  assert.equal(roarLoads, 1)
   assert.deepEqual(errors, [])
   console.log('Tarayıcı testi geçti.', output)
 } finally {

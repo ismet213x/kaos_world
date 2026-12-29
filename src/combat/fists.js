@@ -2,9 +2,9 @@ import { clamp, mix, smooth } from '../core/config.js'
 import { emit } from '../core/state.js'
 import { V, trace } from './queries.js'
 export const punches = [
-  ['Sol Direkt', 0.07, 0.08, 0.18, 12, 3, 1.45, 1.18, 0.034],
-  ['Sağ Çapraz', 0.1, 0.09, 0.24, 17, 5, 1.57, 2.4, 0.04],
-  ['Sol Kroşe', 0.135, 0.1, 0.33, 23, 7, 1.48, 4.6, 0.05],
+  ['Sol Direkt', 0.06, 0.07, 0.21, 12, 3, 1.45, 1.18, 0.025],
+  ['Sağ Çapraz', 0.09, 0.08, 0.25, 17, 5, 1.57, 2.4, 0.03],
+  ['Sol Kroşe', 0.16, 0.1, 0.32, 23, 7, 1.48, 5.6, 0.04],
   ['Ağır Sağ Kroşe', 0.31, 0.115, 0.44, 32, 12, 1.76, 8, 0.057],
 ].map(([label, coil, extend, recover, damage, cost, reach, force, stop], index) => ({
   id: 'fists',
@@ -43,7 +43,7 @@ export function punchTick(c, dt) {
     emit('sound', 'leather')
   }
   if (!a.committed) {
-    const held = c.input.down('Attack')
+    const held = !a.released && c.input.down('Attack')
     if (!held || a.t >= 0.31) {
       if (held) {
         a.combo = 3
@@ -83,7 +83,7 @@ export function punchTick(c, dt) {
   a.drive = (1 - (1 - arc) ** 3) * (1 - smooth(ret)) * (1 + 0.045 * Math.sin(ret * 9))
   const hook = a.combo >= 2,
     side = a.combo % 2 ? 1 : -1
-  if (!a.hit && arc >= (hook ? 0.48 : 0.75) && ret < 0.12) {
+  if (!a.hit && arc >= 1 && t - w.extend <= 0.05) {
     const origin = c.origin(),
       dir = c.direction()
     const right = new V(Math.cos(c.p.yaw), 0, -Math.sin(c.p.yaw))
@@ -137,7 +137,7 @@ export function guardPose(arm, vm, p, c, step) {
     tired * (-0.062 + 0.004 * Math.sin(t * 46)) -
     0.38 * drop +
     0.018 * Math.sin(drop * 6)
-  y += air * 0.057 - 0.014 * clamp(p.vy, -3, 6) - vm.land - 0.09 * (p.landing || 0)
+  y += air * 0.057 - (p.flying ? 0 : 0.014 * clamp(vm.airVelocity, -3, 6)) - vm.land
   z -= pump * 0.086 + air * 0.035
   x += s * 0.065 * air
   y = mix(y, 0.028 + ladder * 0.103, reach)
@@ -160,18 +160,29 @@ export function guardPose(arm, vm, p, c, step) {
       wind = a.coil
     if (hit) {
       x += s * (hook ? 0.096 : 0.024) * wind
-      y += wind * (a.combo === 3 ? -0.119 : hook ? 0.089 : -0.021)
+      y += wind * (a.combo === 3 ? -0.119 : hook ? -0.066 : -0.021)
       z += wind * (a.combo === 3 ? 0.093 : 0.047)
-      x = mix(x, hook ? s * (0.15 - 0.235 * smooth(a.arc)) : 0.009 * s, force)
+      x = mix(
+        x,
+        hook
+          ? s * (0.23 * (1 - smooth(a.arc)) - (a.contact ? 0.03 : 0.115) * smooth(a.retract * 4))
+          : 0.009 * s,
+        force,
+      )
       y = mix(y, -0.038, force)
-      z = mix(z, hook ? -0.601 : -0.666, force)
+      z = mix(
+        z,
+        (hook ? -0.601 : -0.666) + (a.contact ? 0.054 : -0.028) * Math.sin(Math.PI * clamp(a.retract * 3)),
+        force,
+      )
       // Rotate the back of the glove upwards and lead with the first two knuckles.
       pitch = mix(pitch, -0.1, force)
       yaw = mix(yaw, s * (hook ? 0.92 : 0.34), force)
       roll = mix(roll, s * (hook ? 1.11 : 1.52), force)
     } else {
-      y += 0.052 * (wind + force)
-      x -= s * 0.035 * wind
+      y += 0.086 * (wind + force)
+      roll -= s * 0.29 * force
+      x -= s * 0.049 * (wind + force)
       z += force * 0.04
     }
   }

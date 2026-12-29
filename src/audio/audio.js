@@ -9,6 +9,16 @@ export class AudioEngine {
     this.buffer = c.createBuffer(1, c.sampleRate * 3, c.sampleRate)
     const a = this.buffer.getChannelData(0)
     for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1
+    this.roar = fetch((import.meta.env?.BASE_URL ?? './') + 'assets/audio/blood-roar.wav')
+      .then((response) => {
+        if (!response.ok) throw new Error(String(response.status))
+        return response.arrayBuffer()
+      })
+      .then((data) => c.decodeAudioData(data))
+      .catch((error) => {
+        console.warn('Kan Yırtıcısı sesi yüklenemedi', error)
+        return null
+      })
     this.wind = this.noise(185, 0.16, 0)
     bus.addEventListener('sound', (e) => this.play(e.detail))
   }
@@ -43,7 +53,48 @@ export class AudioEngine {
     o.start()
     o.stop(t + d)
   }
+  footstep(surface, intensity) {
+    // A muted heel followed by a much softer sole scrape. Vary the source
+    // offset as well as the pitch so adjacent steps don't sound identical.
+    const c = this.ctx
+    const pitch = 0.92 + Math.random() * 0.16
+    const level = intensity * (0.88 + Math.random() * 0.17)
+    const freq = { road: 650, grass: 1140, rock: 1020, cement: 550, wood: 390, metal: 1210 }[surface] || 590
+    const touch = (freq, gain, delay, duration, type) => {
+      const src = c.createBufferSource(),
+        filter = c.createBiquadFilter(),
+        volume = c.createGain()
+      const t = c.currentTime + delay
+      src.buffer = this.buffer
+      filter.type = type
+      filter.Q.value = 0.68
+      filter.frequency.setValueAtTime(freq * pitch, t)
+      filter.frequency.exponentialRampToValueAtTime(freq * 0.63, t + duration)
+      volume.gain.setValueAtTime(0, t)
+      volume.gain.linearRampToValueAtTime(gain * level, t + 0.009)
+      volume.gain.exponentialRampToValueAtTime(0.00001, t + duration)
+      src.connect(filter).connect(volume).connect(this.master)
+      src.start(t, Math.random() * 2.6)
+      src.stop(t + duration)
+    }
+    touch(surface === 'wood' ? 213 : 166, 0.056, 0, 0.138, 'lowpass')
+    touch(freq, surface === 'grass' ? 0.019 : 0.016, 0.029, 0.123, 'bandpass')
+  }
   play(id) {
+    if (id === 'bloodRoar') {
+      const started = this.ctx.currentTime
+      this.roar.then((buffer) => {
+        if (!buffer) return combatSound(this, 'lord')
+        const offset = this.ctx.currentTime - started
+        if (offset >= buffer.duration) return
+        const source = this.ctx.createBufferSource()
+        source.buffer = buffer
+        source.connect(this.master)
+        source.start(0, offset)
+      })
+      return
+    }
+    if (typeof id === 'object') return this.footstep(id.step, id.intensity)
     if (combatSound(this, id)) return
     if (id === 'door') {
       this.tone(289, 115, 0.62, 0.065)
@@ -59,10 +110,11 @@ export class AudioEngine {
       this.tone(120, 61, 0.24, 0.09)
       return
     }
-    const freq =
-      { road: 1040, grass: 3800, rock: 2100, cement: 740, wood: 484, metal: 3240, land: 320 }[id] || 1200
-    this.noise(freq * (0.88 + Math.random() * 0.25), id === 'land' ? 1 : 0.29, 0.22)
-    this.tone(id === 'wood' ? 182 : 110, 45, id === 'land' ? 0.47 : 0.16, id === 'land' ? 0.36 : 0.14)
+    if (id === 'land') {
+      this.noise(320, 0.38, 0.22)
+      this.tone(110, 45, 0.27, 0.083)
+      return
+    }
   }
   tick(distance, dt) {
     if (!this.ctx) return

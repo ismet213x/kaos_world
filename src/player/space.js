@@ -47,7 +47,7 @@ export class Space {
       for (let j = Math.floor(z / 8); j <= Math.floor(Z / 8); j++) fn(i * 1000 + j)
   }
   query = 0
-  nearby(x, z, r = 2.6, out = []) {
+  nearby(x, z, r = 2.6, out = [], player = false) {
     out.length = 0
     const tag = ++this.query
     for (let i = Math.floor((x - r) / 8); i <= Math.floor((x + r) / 8); i++)
@@ -60,7 +60,9 @@ export class Space {
           out.push(b)
         }
       }
-    for (const d of this.doors) if (Math.abs(x - d.x) < r + 2 && Math.abs(z - d.z) < r + 2) out.push(d.body)
+    for (const d of this.doors)
+      if (!(player && d.body.passPlayer) && Math.abs(x - d.x) < r + 2 && Math.abs(z - d.z) < r + 2)
+        out.push(d.body)
     return out
   }
 }

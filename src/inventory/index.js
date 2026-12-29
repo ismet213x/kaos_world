@@ -1,27 +1,33 @@
-import { arsenal } from '../combat/weapons.js'
+import { weaponSlots } from '../combat/weapons.js'
 import { emit } from '../core/state.js'
 
 export const db = {}
 function define(id, name, max, category, info, rarity = 0) {
   db[id] = { id, name, max, category, info, rarity }
 }
-for (const [index, w] of arsenal.entries()) {
+for (const [index, w] of weaponSlots.entries()) {
+  if (!w) continue
   define(
     w.id,
     w.label,
     1,
-    index === 3 ? 'Ateşli silah' : 'Yakın dövüş',
+    w.id === 'bow' ? 'Sessiz silah' : w.magazine ? 'Ateşli silah' : 'Yakın dövüş',
     [
       'Hızlı ve keskin.',
       'Zırhlı hedeflere ağır darbe.',
       'Güçlü bir savuruşla sersemletir.',
       'Sağ tuşla nişan al. R ile doldur.',
+      null,
+      'Sağ tuşu basılı tutarak ger, bırakınca ateş et. Uzak hedefler için biraz yukarı nişan al.',
+      'Sağ tuşla nişan al, sol tuşla ateş et. R ile tek tek fişek yükle.',
     ][index],
-    [0, 1, 2, 2][index],
+    [0, 1, 2, 2, null, 2, 2][index],
   )
   db[w.id].weapon = index
 }
-define('ammo', 'Tabanca Mermisi', 60, 'Mühimmat', 'Tabanca için yedek mermi.', 1)
+define('arrow', 'Ok', 99, 'Mühimmat', 'Av yayı için sessiz ok.', 2)
+define('shells', 'Pompalı Fişeği', 99, 'Mühimmat', 'Pompalı için saçma fişeği.', 2)
+define('ammo', 'Tabanca Mermisi', 99, 'Mühimmat', 'Tabanca için yedek mermi.', 1)
 define('bandage', 'Sargı', 5, 'İlk yardım', '35 can yeniler. H ile hızlı kullan.')
 define('strong', 'Güçlendirilmiş Sargı', 5, 'İlk yardım', '75 can yeniler.', 2)
 define('cloth', 'Bez', 10, 'Malzeme', 'Sargı yapımında kullanılır.')
@@ -42,7 +48,11 @@ define('note', 'Çatıdaki Not', 1, 'Not', 'Gün batmadan dön. Gece sokaklarda 
 export const recipes = { bandage: { cloth: 2, alcohol: 1 }, strong: { bandage: 1, sample: 1 } }
 export function item(id, quantity = 1) {
   const w = db[id].weapon
-  return { id, quantity, ...(w != null ? { durability: 100, dirt: 0, ...(w === 3 ? { ammo: 0 } : {}) } : {}) }
+  return {
+    id,
+    quantity,
+    ...(w != null ? { durability: 100, dirt: 0, ...(weaponSlots[w]?.magazine ? { ammo: 0 } : {}) } : {}),
+  }
 }
 export const usable = ['bandage', 'strong', 'food', 'water', 'vest']
 export class Inventory {
@@ -50,7 +60,7 @@ export class Inventory {
     this.reset()
   }
   reset() {
-    this.slots = Array(20).fill(null)
+    this.slots = Array(30).fill(null)
     this.hotbar = Array(4).fill(null)
     this.slots[0] = item('bandage')
     this.version = 0
@@ -85,7 +95,7 @@ export class Inventory {
   }
   take(id, n = 1) {
     if (this.count(id) < n) return false
-    for (let i = 19; i >= 0 && n; i--) {
+    for (let i = this.slots.length - 1; i >= 0 && n; i--) {
       const v = this.slots[i]
       if (v?.id !== id) continue
       const used = Math.min(n, v.quantity)
@@ -142,14 +152,15 @@ export class Inventory {
   }
   dismantle(v) {
     if (!this.slots.includes(v) || v?.durability == null) return
-    if (v.ammo && this.room('ammo') < v.ammo) return 'Şarjör için çantada yer aç'
+    const ammo = weaponSlots[db[v.id].weapon].ammoId
+    if (v.ammo && this.room(ammo) < v.ammo) return 'Şarjör için çantada yer aç'
     if (v.ammo) {
       const draft = new Inventory()
       draft.slots = this.slots.map((x) => x && { ...x })
-      draft.add(item('ammo', v.ammo))
+      draft.add(item(ammo, v.ammo))
       draft.slots[this.slots.indexOf(v)] = null
       if (draft.room('metal') < 3) return 'Çanta Dolu!'
-      this.add(item('ammo', v.ammo))
+      this.add(item(ammo, v.ammo))
     }
     return this.exchange({}, 'metal', 3, v)
   }
@@ -157,20 +168,21 @@ export class Inventory {
     if (!v || !this.slots.includes(v) || !usable.includes(v.id)) return
     const id = v.id,
       wrap = id === 'bandage' || id === 'strong'
-    if (wrap && (p.health >= 100 || p.wrap > 0)) return p.wrap > 0 ? 'Sargı uygulanıyor' : 'Canın zaten tam'
+    if (wrap && (p.health >= (p.maxHealth ?? 100) || p.wrap > 0))
+      return p.wrap > 0 ? 'Sargı uygulanıyor' : 'Canın zaten tam'
     if (id === 'vest' && p.armor > 0) return 'Yelek zaten kuşanıldı'
     v.quantity--
     if (!v.quantity) this.remove(v)
     this.version++
     if (wrap) {
-      p.health = Math.min(100, p.health + (id === 'strong' ? 75 : 35))
+      p.health = Math.min(p.maxHealth ?? 100, p.health + (id === 'strong' ? 75 : 35))
       p.wrap = 0.85
       emit('sound', 'wrap')
     } else if (id === 'vest') p.armor = 40
     else {
       const food = id === 'food'
-      p.health = Math.min(100, p.health + (food ? 20 : 0))
-      p.stamina = food ? Math.min(100, p.stamina + 30) : 100
+      p.health = Math.min(p.maxHealth ?? 100, p.health + (food ? 20 : 0))
+      p.stamina = food ? Math.min(p.maxStamina, p.stamina + 30) : p.maxStamina
       p.boost = Math.max(p.boost || 0, food ? 8 : 12)
       emit('sound', 'click')
     }
@@ -193,6 +205,12 @@ const drops = {
     ['bandage', 0.33],
     ['water', 0.29],
     ['metal', 0.42],
+  ],
+  blood: [
+    ['metal', 1, 6],
+    ['bandage', 1, 2],
+    ['ammo', 0.87, 12],
+    ['machete', 0.13],
   ],
   reaper: [
     ['ammo', 1, 14],

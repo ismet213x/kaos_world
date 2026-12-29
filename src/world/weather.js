@@ -143,7 +143,8 @@ export function weather({ renderer, camera, scene }, b) {
   const fires = particles(scene, b.fires),
     flock = birds(scene),
     mast = new T.PointLight(0xffe0ac, 0, 21)
-  scene.add(mast)
+  const warmBulbs = [new T.PointLight(0xffd6a1, 0, 6.6), new T.PointLight(0xffdeb7, 0, 6.6)]
+  scene.add(mast, ...warmBulbs)
   scene.fog = new T.FogExp2(0xe5b680, 0.0034)
   const direction = new V(),
     horizontal = new V(),
@@ -166,14 +167,15 @@ export function weather({ renderer, camera, scene }, b) {
   renderer.shadowMap.autoUpdate = false
   return (dt, p) => {
     const high = state.quality === 'high',
-      low = state.quality === 'low'
-    const size = high ? 3072 : low ? 1024 : 2048
+      ultra = state.quality === 'ultraLow',
+      low = ultra || state.quality === 'low'
+    const size = high ? 3072 : ultra ? 512 : low ? 1024 : 2048
     if (size !== sun.shadow.mapSize.x) {
       sun.shadow.map?.dispose()
       sun.shadow.map = null
       sun.shadow.mapSize.set(size, size)
       renderer.shadowMap.needsUpdate = true
-      const filtering = Math.min(renderer.capabilities.getMaxAnisotropy(), high ? 8 : low ? 2 : 4)
+      const filtering = Math.min(renderer.capabilities.getMaxAnisotropy(), high ? 8 : ultra ? 1 : low ? 2 : 4)
       for (const mat of Object.values(materials)) {
         for (const map of [mat.map, mat.normalMap, mat.roughnessMap]) {
           if (map?.wrapS !== T.RepeatWrapping) continue
@@ -219,7 +221,7 @@ export function weather({ renderer, camera, scene }, b) {
       sun.position.copy(anchor).addScaledVector(direction, 109)
       sun.target.position.copy(anchor)
       renderer.shadowMap.needsUpdate = true
-      nextShadow = t + 0.088
+      nextShadow = t + (ultra ? 0.115 : 0.088)
       previousHour = h
     }
     sun.intensity = mix(3.55 - 0.61 * warm, 1.18, n) * (1 - 0.74 * Math.sin(Math.PI * n))
@@ -230,7 +232,9 @@ export function weather({ renderer, camera, scene }, b) {
     renderer.toneMappingExposure = mix(1.05 + 0.06 * warm, 0.78, n)
     scene.fog.color.copy(shade(0xb3bec5, dawn > 0.5 ? 0xeab9a3 : 0xe59764, 0x273956, warm, n))
     scene.fog.density =
-      mix(0.016 + 0.001 * warm + 0.001 * warm * dawn, 0.0195, n) * (VIEW_DISTANCE / camera.far)
+      mix(0.016 + 0.001 * warm + 0.001 * warm * dawn, 0.0195, n) *
+      (VIEW_DISTANCE / camera.far) *
+      (ultra ? 0.89 : 1)
     u.haze.value.copy(scene.fog.color).convertLinearToSRGB()
 
     scene.environment = env[n > 0.5 ? 1 : 0] || env[0] || env[1] || null
@@ -260,16 +264,43 @@ export function weather({ renderer, camera, scene }, b) {
       near < 700 ? (4 + power * 17) * (1 + 0.115 * Math.sin(t * 18) + 0.067 * Math.cos(t * 31)) : 0
     const pulse =
       power * (0.96 + 0.04 * Math.sin(t * 30) - 0.23 * Math.pow(Math.max(0, Math.sin(t * 5.62)), 46))
-    materials.bulb.color.setScalar(0.09 + pulse * 1.54)
+    materials.bulb.color.setScalar(0.89 + pulse * 0.91)
     let closest = 28 ** 2
     mast.intensity = 0
+    let first = null,
+      second = null,
+      da = 55,
+      db = 55
     for (const a of b.lamps) {
       const d = camera.position.distanceToSquared(a)
+      if (a.interior) {
+        if (camera.position.y < a.y - 3.05 || camera.position.y > a.y + 0.48) continue
+        if (d < da) {
+          second = first
+          db = da
+          first = a
+          da = d
+        } else if (d < db) {
+          second = a
+          db = d
+        }
+        continue
+      }
       if (d >= closest) continue
       closest = d
       mast.position.copy(a)
       mast.intensity = (a.power || 56) * pulse
     }
+    let fill = 0
+    for (let i = 0; i < 2; i++) {
+      const lamp = i ? second : first,
+        light = warmBulbs[i]
+      const fade = lamp ? 1 - smooth(((i ? db : da) - 19) / 36) : 0
+      if (lamp) light.position.copy(lamp)
+      light.intensity = fade * (lamp?.power || 0) * (0.76 + 0.24 * n)
+      fill = Math.max(fill, fade)
+    }
+    ambient.intensity += fill * (0.22 + 0.25 * n)
     shafts(camera.position, s, t, sun.color, (1 - n) * (0.56 + 0.44 * warm))
     return Math.sqrt(near)
   }

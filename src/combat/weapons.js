@@ -7,16 +7,10 @@ export const arsenal = [
     damage: 51,
     wear: 51,
     cost: 9,
-    duration: 0.425,
+    duration: 0.34,
     force: 1.9,
     reach: 2.26,
     stop: 0.038,
-    arcs: [
-      [1, 0.74, -1, -0.77],
-      [-1.28, 0.05, 1.25, -0.08],
-      [-0.92, -0.83, 0.93, 0.8],
-      [0.63, 0.33, -0.62, -0.42],
-    ],
   },
   {
     id: 'pick',
@@ -24,16 +18,10 @@ export const arsenal = [
     damage: 86,
     wear: 62,
     cost: 19,
-    duration: 0.81,
+    duration: 0.365,
     force: 4.7,
     reach: 2.74,
     stop: 0.061,
-    arcs: [
-      [0.23, 1.23, -0.16, -1.1],
-      [1.57, 0.27, -1.61, -0.26],
-      [-1.26, 0.11, 1.28, -0.12],
-      [-0.25, -0.17, 0.25, 0.17],
-    ],
   },
   {
     id: 'mace',
@@ -41,28 +29,70 @@ export const arsenal = [
     damage: 104,
     wear: 89,
     cost: 25,
-    duration: 0.94,
+    duration: 0.38,
     force: 6.84,
     reach: 2.42,
     stop: 0.065,
-    arcs: [
-      [1.75, 0.22, -1.65, -0.22],
-      [0.43, 1.4, -0.52, -1.35],
-      [-1.26, -0.84, 1.27, 0.78],
-      [0.34, -0.39, -0.31, 0.35],
-    ],
   },
-  { id: 'pistol', label: 'Tabanca', damage: 57, wear: 39, force: 2.55, reach: 140 },
+  {
+    id: 'pistol',
+    label: 'Tabanca',
+    ammoId: 'ammo',
+    magazine: 15,
+    damage: 57,
+    wear: 39,
+    force: 2.55,
+    reach: 140,
+  },
+]
+// Index 4 is reserved for bare hands.
+export const weaponSlots = [
+  ...arsenal,
+  null,
+  {
+    id: 'bow',
+    label: 'Av Yayı',
+    damage: 32,
+    wear: 0,
+    force: 2.3,
+    reach: 180,
+    duration: 1.5,
+    ammoId: 'arrow',
+  },
+  {
+    id: 'shotgun',
+    label: 'Pompalı',
+    damage: 29,
+    wear: 54,
+    force: 4.8,
+    reach: 60,
+    duration: 0.92,
+    ammoId: 'shells',
+    magazine: 5,
+  },
 ]
 export function swing(attack) {
   const { weapon: w, combo, t } = attack
-  const [x, y, X, Y] = w.arcs[combo]
-  const u = t / attack.duration,
-    start = w.id === 'machete' ? 0.21 : 0.34,
-    end = start + 0.32
-  const f = clamp((u - start) / (end - start))
-  const blend = smooth(u / start) * (1 - smooth((u - end - 0.095) / (1 - end - 0.095)))
-  const forward = combo === 3 ? Math.sin(f * Math.PI) : 0
-  const direction = new V(mix(x, X, f), mix(y, Y, f) + attack.tilt, -1 - forward * 0.65).normalize()
-  return { direction, blend, forward, active: u >= start && u <= end, f }
+  const u = clamp(t / attack.duration),
+    peak = [0.38, 0.42, 0.47][combo],
+    start = peak - 0.22
+  const power = combo === 2,
+    thrust = power && w.id === 'machete'
+  const f = 0.5 * smooth((u - start) / 0.22) + 0.5 * smooth((u - peak) / 0.225)
+  const drag = attack.contact ? 0.64 : 1
+  const sweep = (1 - 2 * f) * (f > 0.5 ? drag : 1)
+  const weight = w.id === 'mace' ? 1.24 : w.id === 'pick' ? 1.12 : 1
+  const side = combo === 1 ? -1 : 1
+  const blend = (attack.linked ? 1 : smooth(u / start)) * (1 - smooth((u - peak - 0.2) / (0.8 - peak)))
+  const forward = thrust ? Math.sin(f * Math.PI) : 0
+  const drive = Math.sin(f * Math.PI)
+  const direction = new V(
+    (power ? 0.15 : side * weight) * sweep - (power ? 0.15 : side * 0.34) * drive,
+    0.22 +
+      (power ? (thrust ? 0.21 : 1.35) : side * 0.65) * sweep +
+      attack.tilt +
+      drive * (thrust ? 0.19 : w.id === 'pick' ? 0.11 : 0.26),
+    -1 - forward * 0.82,
+  ).normalize()
+  return { direction, blend, forward, active: u >= peak, contactTime: t - peak * attack.duration, f }
 }

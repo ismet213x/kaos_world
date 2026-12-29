@@ -39,8 +39,8 @@ test('street spawn on first start and reset, including a jump and landing', () =
     Object.assign(p, roof(home(-13, 0)))
   }
 })
-test('no spawn in the view across towns, stations, rooftops, day, night and aspect ratios', () => {
-  let count = 0
+test('spawns in and out of view across towns, stations, rooftops, day, night and aspect ratios', () => {
+  let count = 0, visible = 0
   for (const aspect of [4 / 3, 16 / 9, 21 / 9, 32 / 9]) {
     const camera = new T.PerspectiveCamera(82, aspect, 0.045, 2400)
     const pop = new Population(world, camera)
@@ -61,15 +61,16 @@ test('no spawn in the view across towns, stations, rooftops, day, night and aspe
         const view = new T.Frustum().setFromProjectionMatrix(
           new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
         )
-        const a = pop.place({ x, y, z, yaw, pitch, rolling, eye: 1.62 }, i % 2, i % 3, [])
+        const a = pop.place({ x, y, z, yaw, pitch, rolling, eye: 1.62 }, i % 2, i % 3, [], i * 2)
         if (!a) continue
         count++
         const sphere = new T.Sphere(new T.Vector3(a.x, a.y + 0.95, a.z), 1.32)
-        assert.ok(!view.intersectsSphere(sphere), JSON.stringify([x, y, z, yaw, pitch, a.x, a.y, a.z]))
+        if (view.intersectsSphere(sphere)) visible++
+        assert.ok(Math.hypot(x - a.x, z - a.z) >= 10)
       }
     }
   }
-  assert.ok(count >= 450)
+  assert.ok(count >= 450 && visible > 45 && visible < count - 45)
 })
 function chase(start, target, expected, seconds = 14, type = 'runner') {
   ai.reset()

@@ -1,4 +1,5 @@
-import { applyClip } from './skins.js'
+import { bloodMotion, bloodStrike } from './bloodMotion.js'
+import { applyClip, supportOffset } from './skins.js'
 import { Quaternion, Matrix4 } from 'three'
 import { clamp, mix, random, smooth } from '../core/config.js'
 import { V, floorAt } from '../combat/queries.js'
@@ -41,6 +42,9 @@ export function createMotion(seed, b, sides) {
     tilt: rng() * 0.28 - 0.14,
     rest: rng(),
     drift: rng() * tau,
+    twitchPeriod: 3.32 + rng() * 1.96,
+    slump: 0.015 + rng() * 0.024,
+    lag: 0,
     x: NaN,
     z: 0,
     yaw: 0,
@@ -69,11 +73,13 @@ export function createMotion(seed, b, sides) {
 function stride(a, side, m, length, sprint, wide) {
   const { s, thigh, shin, foot } = side,
     b = a.rig.bones
-  const slow = a.type === 'walker' && s === m.bad,
+  const slow = (a.type === 'walker' || a.limp) && s === m.bad,
     spit = a.type === 'spitter'
   const phase = (((a.phase / tau + (s > 0 ? 0 : 0.5)) % 1) + 1) % 1
-  const contact = spit ? 0.63 : 0.59 - 0.205 * sprint,
-    swing = clamp((phase - contact) / (1 - contact))
+  // Delay toe clearance, not the progress of a planted foot along the street.
+  const contact = spit ? 0.63 : 0.59 - 0.258 * sprint,
+    swing = clamp((phase - contact) / (1 - contact)),
+    drag = slow ? 0.31 - 0.15 * sprint : 0
   const raise = sin(PI * swing),
     f = m.gait,
     reach = (phase < contact ? 0.5 - phase / contact : smooth(swing) - 0.5) * contact * length
@@ -82,7 +88,8 @@ function stride(a, side, m, length, sprint, wide) {
   const pitch = f * (toe * (slow ? 0.23 : 0.47) - heel * 0.17 + 0.21 * raise)
   const lift =
     f *
-    (raise ** 1.55 * (slow ? 0.044 : spit ? 0.076 : 0.129 + 0.184 * sprint) +
+    (sin(PI * clamp((swing - drag) / (1 - drag))) ** 1.55 *
+      (slow ? 0.048 + 0.09 * sprint : spit ? 0.076 : 0.129 + 0.184 * sprint) +
       Math.max(0, 0.159 * sin(pitch), -0.07 * sin(pitch)))
   const z = f * reach * m.fore + 0.093 * s * sin(b.pelvis.rotation.y) + 0.032 * s * (1 - f)
   const x = f * reach * m.side + s * (wide + 0.025 + (slow ? 0.083 * raise : 0)) - 0.7 * b.pelvis.position.x
@@ -97,13 +104,18 @@ function stride(a, side, m, length, sprint, wide) {
   shin.rotation.x = knee
   foot.rotation.set(pitch - hip - knee, s * 0.055, -thigh.rotation.z - b.pelvis.rotation.z)
 }
-// The combat timer owns contact. A short animation-only tail continues after it releases the actor.
+// The damage window, planted feet and pose recovery use one clock.
+const recovery = { swipe: 0.56, smash: 0.62, bite: 0.64, leap: 0.48, double: 0.65, spit: 0.57, spray: 0.57 }
+export function attackRecovery(ac) {
+  return ac.name === 'swipe' && ac.wind > 0.6 ? 0.68 : (recovery[ac.name] ?? 0.57)
+}
+
 function attack(a, m, dt, n) {
   const ac = a.action
   if (ac) {
     m.action = ac
     m.clock = ac.time - ac.wind
-    if (ac.name === 'leap' && ac.count && !ac.contactTime) ac.contactTime = ac.time
+    if (ac.name === 'leap' && ac.count && !ac.contactTime) ac.contactTime = ac.time - (a.type === 'runner' ? 0.055 : 0)
   } else if (m.action) {
     if (!m.action.count || a.travel || a.stun || a.dead || (a.crawler && m.action.name !== 'bite'))
       m.action = null
@@ -118,44 +130,58 @@ function attack(a, m, dt, n) {
     leap = name === 'leap',
     spit = name === 'spit',
     spray = name === 'spray'
+  const brute = name === 'swipe' && (a.type === 'spitter' || a.type === 'reaper')
   const extra = combo ? 0.24 : leap ? 0.39 : 0,
-    end = extra + (slam ? 0.82 : leap ? 0.54 : spit ? 0.65 : 0.64)
+    end = leap ? 0.93 : attackRecovery(m.action)
   if (t > end) {
     m.action = null
     return
   }
   const { bones: b, sides } = a.rig
-  const weight = ramp(u, 0, 0.66) * (1 - ramp(t, extra + 0.094, end))
+  if (a.type === 'blood' && (name === 'swipe' || slam)) {
+    bloodStrike(a, b, m.action, t)
+    return
+  }
+  const weight = ramp(u, 0, 0.68) * (1 - ramp(t, extra + (brute ? 0.28 : slam ? 0.22 : 0.18), end))
   const pass = combo && t > 0.076 ? 1 : 0,
     localTime = t - pass * 0.24
   // Put the wrist across the centre line at t=0, accounting for joint damping.
   const cut =
     name === 'swipe' || combo || slam
-      ? ramp(localTime, combo ? -0.061 : slam ? -0.079 : -0.086, combo ? 0.036 : 0.048)
-      : ramp(localTime, -0.115, 0.018)
+      ? ramp(
+          localTime,
+          combo ? -0.061 : brute ? -0.129 : slam ? -0.112 : -0.1,
+          combo ? 0.036 : brute ? 0.074 : 0.06,
+        )
+      : ramp(localTime, -0.164, 0.027)
   const windup = weight * (1 - cut),
     strike = weight * cut
   const push = weight * pulse(localTime, -0.076, 0.076, 0.43)
   const second = pass ? 1 - ramp(t, 0.076, 0.165) : 0
   const sign = combo ? (pass ? -1 : 1) : arm === 'leftArm' ? 1 : -1
   if (name === 'swipe' || combo) {
-    const turn = sign * (windup * 0.91 - strike * 0.88 - push * 0.19)
+    const turn = sign * (windup * 0.88 - strike * 0.83 - push * 0.18)
     b.chest.rotation.y = mix(b.chest.rotation.y, turn, weight)
     b.neck.rotation.y -= turn * 0.53
     b.pelvis.position.x -= sign * 0.044 * (windup - strike)
-    b.lowerSpine.rotation.x += push * 0.2
+    b.lowerSpine.rotation.x += push * 0.2 + (brute ? 0.21 * windup - 0.19 * strike : 0)
+    b.lowerSpine.rotation.z += sign * (brute ? 0.23 : 0.1) * (windup - strike)
+    b.pelvis.position.y -= (brute ? 0.089 : 0.039) * windup
+    b.pelvis.position.z += push * 0.055 - 0.034 * windup
     b.jaw.rotation.x += weight * 0.38
     for (const l of sides) {
       const main = l.s === sign
       const f = main ? weight * (1 - second) : Math.max(weight * 0.25, second)
       const arc = main ? cut : 1
+      const pitch = brute ? -0.18 - 1.95 * arc : -1.28 - 0.16 * arc + (combo ? 0.46 * (arc - 0.5) * l.s : 0)
       l.upper.rotation.set(
-        mix(l.upper.rotation.x, -1.84 + 0.14 * arc + (combo ? 0.37 * (arc - 0.5) * l.s : 0), f),
+        mix(l.upper.rotation.x, pitch, f),
         mix(l.upper.rotation.y, l.s * (0.65 - 1.48 * arc), f),
         mix(l.upper.rotation.z, 0.14 * l.s, f),
         'YXZ',
       )
-      l.fore.rotation.x = mix(l.fore.rotation.x, -0.42 + 0.31 * sin(arc * PI), f)
+      l.fore.rotation.x = mix(l.fore.rotation.x, -1.39 + 0.36 * arc + 0.4 * sin(arc * PI), f)
+      l.hand.rotation.z -= l.s * f * (0.34 - 0.58 * arc)
     }
   } else if (slam) {
     b.pelvis.position.y -= 0.164 * strike
@@ -163,9 +189,9 @@ function attack(a, m, dt, n) {
     b.chest.rotation.x += 0.23 * push
     b.jaw.rotation.x += windup * 0.48
     for (const l of sides) {
-      l.upper.rotation.x = mix(l.upper.rotation.x, -3.25 + 2.24 * cut, weight)
+      l.upper.rotation.x = mix(l.upper.rotation.x, -2.94 + 2.28 * cut, weight)
       l.upper.rotation.z = l.s * (0.26 + 0.22 * windup)
-      l.fore.rotation.x = mix(l.fore.rotation.x, -0.85 + 0.72 * cut, weight)
+      l.fore.rotation.x = mix(l.fore.rotation.x, -1.29 + 0.52 * cut, weight)
     }
   } else if (spit || spray) {
     const release = ramp(t, -0.069, 0.025),
@@ -185,7 +211,7 @@ function attack(a, m, dt, n) {
         spray ? -1.04 - 0.94 * release : -0.14 - 0.71 * release,
         weight,
       )
-      l.fore.rotation.x = mix(l.fore.rotation.x, spray ? -1.66 + 1.41 * release : -0.83, weight)
+      l.fore.rotation.x = mix(l.fore.rotation.x, spray ? -1.54 + 0.74 * release : -0.83, weight)
       l.upper.rotation.z += l.s * (spray ? 0.14 : 0.51) * weight
     }
     if (a.rig.sac) {
@@ -213,21 +239,22 @@ function attack(a, m, dt, n) {
       }
     }
     const lunge = leap ? weight * ramp(t, -0.042, 0.067) : strike
-    b.pelvis.position.y -= leap ? 0.154 * windup : 0.045 * windup
+    b.pelvis.position.y -= leap ? 0.154 * windup : 0.086 * windup
     b.lowerSpine.rotation.x += leap ? 0.32 * windup : -0.39 * windup + 0.25 * lunge
-    b.pelvis.position.z += 0.087 * lunge
+    b.pelvis.position.z += 0.121 * lunge - 0.04 * windup
     b.neck.position.z += 0.018 * lunge * (1 + n * 0.16)
     b.neck.rotation.x -= 0.28 * lunge
     b.jaw.rotation.x = mix(b.jaw.rotation.x, 0.714 - 0.69 * close, weight)
     b.head.rotation.x += 0.13 * windup - 0.24 * push
     for (const l of sides) {
       l.upper.rotation.set(
-        mix(l.upper.rotation.x, -1.84 - 0.16 * lunge, weight),
-        l.s * (0.99 - 1.32 * close) * weight,
+        mix(l.upper.rotation.x, -0.59 - 1.19 * lunge, weight),
+        l.s * (0.56 - 0.94 * close) * weight,
         l.s * 0.28 * weight,
         'YXZ',
       )
-      l.fore.rotation.x = mix(l.fore.rotation.x, -0.32 - 0.42 * close, weight)
+      l.fore.rotation.x = mix(l.fore.rotation.x, -1.48 + 0.68 * lunge, weight)
+      l.hand.rotation.y = -l.s * (0.29 + close * 0.44)
     }
   }
   for (const l of sides)
@@ -289,19 +316,21 @@ function collapse(a, m, t) {
     spit = a.type === 'spitter',
     runner = a.type === 'runner' || a.type === 'reaper'
   const blind = a.missing.head ? 0.65 + 0.16 * m.rest : 0
-  const u = clamp((a.age - blind) / (spit ? 1.03 : runner ? 0.74 : 0.91))
-  const side = spit || a.missing.head || (!runner && m.rest < 0.34),
+  const u = clamp((a.age - blind) / (a.type === 'blood' ? 1.09 : spit ? 1.03 : runner ? 0.74 : 0.91))
+  const side = spit || a.type === 'blood' || a.missing.head || (!runner && m.rest < 0.34),
     prone = runner || a.crawler
-  const f = ramp(u, 0.08, 0.87),
-    floor = ramp(u, 0.19, 0.89),
-    buckle = pulse(u, 0, 0.31, 0.71),
-    bounce = pulse(u, 0.8, 0.87, 0.985)
-  const sign = a.side
+  const f = ramp(u, 0.12, 0.87),
+    floor = ramp(u, 0.245, 0.89),
+    buckle = pulse(u, 0, 0.29, 0.71),
+    bounce = pulse(u, 0.81, 0.88, 0.986)
+  const sign = abs(m.impactX) > 0.16 ? -Math.sign(m.impactX) : a.side
+  const twist = pulse(u, 0.16, 0.5, 0.86) * sign
+  const trail = ramp(u, 0.33, 0.91)
   if (a.age < blind) {
     b.chest.rotation.z += 0.26 * sin(t * 9)
     for (const l of sides) l.upper.rotation.x -= 0.53 + 0.43 * sin(t * 14 + l.s)
   }
-  b.pelvis.position.y = mix(b.pelvis.position.y, side ? 0.17 : 0.134, f) - 0.186 * buckle + 0.021 * bounce
+  b.pelvis.position.y = mix(b.pelvis.position.y, side ? 0.17 : 0.134, f) - 0.216 * buckle + 0.034 * bounce
   const step = pulse(u, 0, 0.2, 0.62)
   b.pelvis.position.x += m.impactX * step * 0.085
   b.pelvis.position.z += m.impactZ * step * 0.084
@@ -316,7 +345,11 @@ function collapse(a, m, t) {
     0,
     0.071 * sign * f,
   )
-  b.chest.rotation.set(mix(b.chest.rotation.x, side ? 0.12 : 0, f), 0.105 * f * sign, -0.092 * f * sign)
+  b.chest.rotation.set(
+    mix(b.chest.rotation.x, side ? 0.12 : 0, f),
+    0.105 * f * sign + twist * 0.41,
+    -0.092 * f * sign + twist * 0.19,
+  )
   b.neck.rotation.set(mix(b.neck.rotation.x, 0, f), 0, 0)
   b.head.rotation.set(0, sign * (side ? 0.26 : 1.13) * ramp(f, 0.52, 1), 0.14 * sign * bounce)
   b.jaw.rotation.x = mix(b.jaw.rotation.x, 0.23, f)
@@ -339,18 +372,23 @@ function collapse(a, m, t) {
       l.thigh.rotation.order = 'ZYX'
       l.thigh.rotation.y = -l.s * 1.18 * f
     }
-    l.foot.rotation.set(-0.42 * f, l.s * 0.25, 0)
+    // Roll onto the toes while the knees fold; let the ankle go slack on impact.
+    l.foot.rotation.set(
+      mix(-l.thigh.rotation.x - l.shin.rotation.x + 0.25 * knee, -0.42, floor),
+      l.s * 0.25,
+      0,
+    )
     if (spit) {
       l.upper.rotation.x = mix(l.upper.rotation.x, -1.26, buckle)
       l.fore.rotation.x = mix(l.fore.rotation.x, -2, buckle)
     }
     l.upper.rotation.set(
-      mix(l.upper.rotation.x, reach, f),
+      mix(l.upper.rotation.x, reach, trail) + 0.35 * twist * l.s,
       0,
       l.s * (0.29 * (1 - f) + (side ? (near ? -0.46 : 0.085) : flare) * f + 0.39 * buckle),
     )
     l.fore.rotation.set(
-      mix(l.fore.rotation.x, side ? -0.86 : -0.11, f),
+      mix(l.fore.rotation.x, side ? -0.86 : -0.38, trail),
       0,
       l.s * f * (near ? 0.76 : -0.69) * (side ? 0.05 : 1),
     )
@@ -393,14 +431,27 @@ function settle(a, m, space, amount) {
     }
   }
   root.updateMatrixWorld(true)
-  const f = ramp(amount, 0.63, 1)
-  if (f <= 0) return
+  const f = ramp(amount, 0.65, 1)
+  const nx = normal.x / normal.y,
+    nz = normal.z / normal.y
   for (const j of m.contact) {
-    if (!j.visible || (a.missing.head && (j === a.rig.bones.head || j === a.rig.bones.neck))) continue
-    const offset = offsetAt(j, space, a, near, normal.x / normal.y, normal.z / normal.y)
+    if (
+      !j.visible ||
+      !j.parent.visible ||
+      (a.missing.head && (j === a.rig.bones.head || j === a.rig.bones.neck))
+    )
+      continue
+    const e = j.matrixWorld.elements
+    const plane = a.y - nx * (e[12] - a.x) - nz * (e[14] - a.z)
+    const offset = Math.max(
+      offsetAt(j, space, a, near, nx, nz),
+      supportOffset(a.rig, j, nx, nz, plane) + 0.001,
+    )
     if (!Number.isFinite(offset)) continue
-    const dy = clamp(offset, -0.26, 0.28) * f
-    if (a.crawler && !a.dead && dy < 0) continue
+    // Contact starts with the knee buckle. Only the final settle pulls
+    // limbs down to rest, while positive corrections operate throughout.
+    const dy = clamp(offset, -0.26 * f, 0.355)
+    if (!dy || (a.crawler && !a.dead && dy < 0)) continue
     const inv = inverse.copy(j.parent.matrixWorld).invert().elements
     j.position.add(local.set(inv[4] * dy, inv[5] * dy, inv[6] * dy))
     j.updateWorldMatrix(false, true)
@@ -409,20 +460,49 @@ function settle(a, m, space, amount) {
 export function pose(a, dt, night = 0, player, space) {
   const { bones: b, root, sides, motion: m, eyes, sac, shade, pouch } = a.rig
   const runner = a.type === 'runner' || a.type === 'reaper',
+    pale = a.type === 'reaper',
+    blood = a.type === 'blood',
     spit = a.type === 'spitter',
     dead = a.dead
   const dx = a.x - m.x,
     dz = a.z - m.z,
     dist = hypot(dx, dz)
   const moving =
-    dt > 0 && dist > 1e-6 && dist < dt * 9 && !a.travel && !dead && !a.knock && !a.stun && !a.vy && !a.action
+    dt > 0 &&
+    dist > 1e-6 &&
+    dist < dt * (blood ? 15 : 9) &&
+    !a.travel &&
+    !dead &&
+    !a.knock &&
+    !a.stun &&
+    !a.vy &&
+    (!a.action || a.action.rush)
   const speed = moving ? dist / dt : 0,
     yaw = a.yaw
-  const pace = runner ? clamp(speed * 0.28) : 0
+  const pace = blood
+    ? clamp((speed - 0.88) / 7)
+    : runner
+      ? clamp(speed * 0.28)
+      : pale
+        ? clamp((speed - 0.4) * 1.13)
+        : 0
   const sprint = (m.sprint = chase(m.sprint, pace, 17, dt))
+  // Keep low-speed patrol steps separate from each variant's chase stride.
+  const patrol = 0.455 + 0.38 * clamp((speed - 0.33) / 0.88)
   const length =
-    ((a.crawler ? 0.96 : runner ? 1.04 + 1.02 * pace : spit ? 0.943 : 1.19) / m.cadence) *
-    a.rig.size *
+    (((a.crawler
+      ? 0.96
+      : blood
+        ? 0.84 + 2.1 * pace
+        : runner
+          ? patrol + 1.89 * pace
+          : spit
+            ? 0.98
+            : pale
+              ? patrol
+              : 0.455 + 0.8 * clamp((speed - 0.33) / 0.88)) *
+      a.rig.size) /
+      m.cadence) *
     (1 + 0.063 * night)
   if (moving) {
     a.phase += (dist * tau) / length
@@ -443,12 +523,13 @@ export function pose(a, dt, night = 0, player, space) {
     cycle = sin(a.phase) * f,
     sway = cos(a.phase) * f,
     focus = m.focus
-  const alert = a.alert ? 1 - clamp(a.alert / (runner ? 0.24 : 0.36)) : 1
-  const recoil = pulse(alert, 0, 0.47, 1),
-    freeze = runner ? 0 : 1 - ramp(alert, 0.36, 0.82)
-  const twitch =
-    sin(t * 25) * (runner ? 0.029 : 0.011) * (1 + night) + Math.max(0, sin(t * 1.78)) ** 38 * 0.162
-  const breath = sin(t * (spit ? 1.73 : runner ? 5.69 : 2.18)),
+  const alert = a.alert ? 1 - clamp(a.alert / (runner ? 0.61 : 0.76)) : 1
+  const recoil = pulse(alert, 0.13, 0.48, 0.96),
+    freeze = 1 - ramp(alert, 0.41, 0.95)
+  const chaseReach = focus * (1 - freeze)
+  const kink = Math.max(0, sin((t * tau) / m.twitchPeriod)) ** 61
+  const twitch = sin(t * 25) * (runner || pale ? 0.032 : 0.009) * (1 + night) + kink * (pale ? 0.25 : 0.16)
+  const breath = sin(t * (blood ? 2.03 : spit ? 1.73 : runner ? 5.69 : 2.18)),
     rest = sin(t * 1.45) * (1 - f) * (1 - freeze)
   const tracking = player && focus > 0.01 && !a.travel && !dead
   let relative = tracking ? wrap(atan2(player.x - a.x, player.z - a.z) - yaw) : 0
@@ -456,7 +537,7 @@ export function pose(a, dt, night = 0, player, space) {
   if (abs(relative) > 2.8 && abs(m.track) > 0.15) relative = Math.sign(m.track) * abs(relative)
   const elevation = tracking
     ? atan2(
-        a.y + (a.crawler ? 0.43 : 1.51) - player.y - (player.height || 1.7) * 0.89,
+        a.y + (a.crawler ? 0.43 : blood ? 2.15 : 1.51) - player.y - (player.height || 1.7) * 0.89,
         hypot(player.x - a.x, player.z - a.z),
       )
     : 0
@@ -468,42 +549,53 @@ export function pose(a, dt, night = 0, player, space) {
   }
   root.position.set(a.x, a.y, a.z)
   root.rotation.set(0, yaw, 0)
-  shade.visible = a.vy === 0
-  shade.scale.y = dead || a.crawler ? 1.97 : 0.62
-  const dip = !runner && !spit ? Math.max(0, cycle * m.bad) * (a.limp ? 0.092 : 0.038) : 0
+  shade.visible = a.vy === 0 && !a.travel
+  const lying = a.dead ? ramp(a.age, a.missing.head ? 0.88 : 0.23, a.missing.head ? 1.5 : 0.88) : m.crawl
+  shade.scale.set((blood ? 1.49 : spit ? 1.34 : 1.02) + 0.46 * lying, 0.83 + 1.32 * lying, 1)
+  shade.position.z = 0.125 * lying
+  if (a.limp) m.bad = a.limbIntegrity.leftLeg < a.limbIntegrity.rightLeg ? 1 : -1
+  const dip = Math.max(0, cycle * m.bad) * (a.limp ? 0.089 : !runner && !spit ? 0.038 : 0)
+  const stumble =
+    runner || spit || pale ? 0 : Math.max(0, cos((a.phase + m.drift) / 3)) ** 49 * f * chaseReach
+  m.lag = chase(m.lag, sway, 16, dt)
+  const absent = +!!a.missing.leftArm - +!!a.missing.rightArm
   const hip = b.pelvis
   hip.position.set(
     (spit ? 0.055 : 0.029) * cycle + 0.021 * rest,
     0.889 -
       (runner ? 0.067 : spit ? 0.042 : 0.024) -
       dip -
+      0.051 * stumble -
       0.026 * cos(a.phase * 2) * f +
       0.043 * sprint * Math.max(0, -cos(2 * a.phase)) -
       0.078 * recoil * +runner +
       0.005 * breath,
     0,
   )
-  hip.rotation.set(0, -sway * 0.139, (spit ? 0.16 : 0.048) * cycle + 0.034 * rest)
+  hip.rotation.set(0, -sway * 0.139, (spit ? 0.169 : 0.048) * cycle + 0.034 * rest)
   const shuffle = sin(t * 2.51) * m.brace * (1 - f)
   hip.position.x += 0.049 * shuffle
   hip.rotation.z += 0.074 * shuffle
-  const pitch = (runner ? 0.51 + 0.222 * sprint : spit ? 0.4 : 0.254 + 0.186 * focus) + night * focus * 0.062
+  const pitch =
+    (runner ? 0.45 + 0.257 * sprint : spit ? 0.4 + 0.076 * f : 0.228 + (pale ? 0.304 : 0.158) * chaseReach) +
+    night * focus * 0.052 +
+    0.13 * stumble
   b.lowerSpine.rotation.set(0.63 * pitch + 0.11 * recoil, +sway * 0.098, 0.038 * rest - m.bank * sprint)
   b.chest.rotation.set(
     0.37 * pitch + 0.03 * breath - recoil * (runner ? 0.32 : 0.09),
     sway * 0.227 + 0.073 * rest + m.track * 0.17 * (1 - freeze),
-    -0.046 * cycle,
+    (spit ? -0.042 : -0.055) * cycle + 0.113 * absent + 0.036 * m.bad,
   )
   b.chest.position.y += breath * (spit ? 0.021 : runner ? 0.006 : 0.012)
   b.neck.position.z += runner ? 0.009 + 0.009 * focus + 0.008 * recoil : 0.006
   b.neck.rotation.set(
     -pitch * 0.71 + 0.09 + m.look * 0.47 - 0.23 * recoil,
-    m.track * 0.57 - 0.126 * sway + 0.103 * rest,
+    m.track * 0.57 - 0.126 * m.lag + 0.103 * rest,
     m.tilt + 0.45 * twitch,
   )
   b.head.rotation.set(
-    -pitch * 0.3 + 0.026 * breath + m.look * 0.53 - 0.166 * focus + 0.064 * recoil,
-    m.track * 0.43 + twitch,
+    -pitch * 0.3 + 0.026 * breath + m.look * 0.53 - 0.166 * focus + 0.064 * recoil + 0.069 * m.lag,
+    m.track * 0.43 + twitch + (pale ? 0.12 * sin(t * 12) * f : 0),
     0.33 * m.tilt - 0.053 * rest + twitch,
   )
   b.jaw.rotation.x =
@@ -522,7 +614,7 @@ export function pose(a, dt, night = 0, player, space) {
   }
   for (const l of sides) {
     const s = l.s,
-      armCycle = s * sway,
+      armCycle = s * (0.7 * m.lag + 0.3 * sway),
       bad = s === m.bad
     stride(a, l, m, length / a.rig.size, sprint, spit ? 0.061 + focus * 0.041 : 0)
     if (a.missing[l.arm] && l.fore.visible) l.upper.visible = false
@@ -534,42 +626,70 @@ export function pose(a, dt, night = 0, player, space) {
       l.shin.rotation.x += 0.34 * shift
       l.foot.rotation.x -= 0.16 * shift
     }
-    l.shoulder.position.y += breath * (spit ? 0.02 : 0.006) + twitch * 0.028 + (runner ? 0.023 : 0)
+    l.shoulder.position.y +=
+      breath * (spit ? 0.02 : 0.006) +
+      twitch * 0.028 +
+      (runner ? 0.023 : 0) +
+      (bad ? -m.slump : 0.008) +
+      0.027 * recoil +
+      (spit ? 0.022 * s * cycle : 0)
     l.shoulder.position.z += 0.012 + 0.012 * s * cycle
     l.shoulder.rotation.y = s * (0.14 + 0.045 * armCycle)
     const carry = bad ? m.carry : -0.14
-    const raise = focus * (1 - freeze) * (1 - 0.59 * m.flinch)
-    const arm = runner
-      ? -0.75 + armCycle * (0.39 + 0.62 * sprint)
-      : spit
-        ? -0.54 + 0.155 * armCycle + 0.033 * breath
-        : -0.29 + carry - raise * 1.19 + armCycle * (0.49 - 0.26 * raise)
+    const raise = chaseReach * (1 - 0.59 * m.flinch)
+    const arm =
+      runner || pale
+        ? -0.74 - 0.28 * raise + armCycle * (0.39 + 0.58 * sprint) + (pale ? 0.15 * sin(t * 13 + s) : 0)
+        : spit
+          ? -0.49 - 0.26 * raise + 0.235 * armCycle + 0.033 * breath
+          : -0.29 + carry - raise * 1.033 + armCycle * (0.41 - 0.19 * raise)
     l.upper.rotation.set(
       arm + 0.092 * sin(2 * t + s) + 0.15 * recoil,
       s * (0.066 + 0.24 * recoil),
-      s * ((spit ? 0.36 : 0.15) + recoil * (runner ? 0.69 : 0.19) + twitch),
+      s * ((spit ? 0.43 + 0.11 * raise : 0.15) + recoil * (runner ? 0.46 : 0.19) + twitch),
       'YXZ',
     )
-    l.fore.rotation.x = runner
-      ? -1.29 + 0.31 * armCycle
-      : spit
-        ? -1.21 + carry
-        : -0.39 + 0.16 * sin(t * 2.71 + s) + carry * 0.5 - 0.263 * raise
+    l.fore.rotation.x =
+      runner || pale
+        ? -1.18 + 0.27 * armCycle
+        : spit
+          ? -1.21 + carry
+          : -0.573 + 0.102 * sin(t * 2.71 + s) + carry * 0.23 - 0.593 * raise
     l.fore.rotation.z = -s * (spit ? 0.42 : 0.154)
     l.hand.rotation.set(0.26 + 0.12 * sin(t * 2.5 + s) + twitch * 0.5, -s * 0.18, -s * (0.116 + 0.18 * raise))
+    if (a.rig.model === 'human') {
+      // The scan has both sleeves pointing forwards. Roll the elbow
+      // crease inward and keep the wrists ahead of the elbow on return.
+      l.shoulder.rotation.y = s * (0.045 + 0.031 * armCycle)
+      l.upper.rotation.y = -s * (0.062 + 0.11 * raise)
+      l.upper.rotation.z = s * (0.177 + 0.074 * raise + 0.053 * armCycle + 0.14 * recoil)
+      l.fore.rotation.y = -s * (0.069 + 0.12 * raise)
+      l.fore.rotation.z = -s * (0.067 + 0.052 * raise)
+      if (!runner) {
+        l.upper.rotation.x =
+          -0.215 + 0.42 * carry + 0.244 * armCycle - raise * (0.94 - 0.053 * armCycle) + 0.061 * breath
+        l.fore.rotation.x = -0.65 + 0.088 * armCycle - 0.32 * raise - 0.12 * carry
+        l.hand.rotation.x = 0.27 + 0.094 * armCycle + 0.095 * raise
+      }
+    }
     for (let j = 0; j < 4; j++)
       l.fingers[j].rotation.z = -s * (0.22 + j * 0.071 + raise * 0.22 * sin(t * 6 + s + j * 0.34) + twitch)
     l.thumb.rotation.set(-0.77, 0.065, -s * 0.48)
+  }
+  if (blood) {
+    bloodMotion(a, b, m, t, breath, cycle, sway)
+    for (const l of sides) stride(a, l, m, length / a.rig.size, sprint, 0.054 + 0.04 * (a.roar ? 1 : 0))
   }
   if (m.flinch > 0 && !dead) {
     m.flinch = Math.max(0, m.flinch - dt / (a.knock ? 0.72 : 0.38))
     const kick = pulse(1 - m.flinch, 0, 0.18, 1) * m.power * (a.crawler ? 0.24 : 1)
     hip.position.y -= kick * (a.knock ? 0.108 : 0.052)
     hip.position.z += m.impactZ * kick * 0.083
-    b.chest.rotation.x += m.impactZ * kick * 0.19
+    b.chest.rotation.x += m.impactZ * kick * 0.262
     b.lowerSpine.rotation.z += m.impactX * kick * 0.09
     b.chest.rotation.z -= m.impactX * kick * 0.14
-    b.head.rotation.x += m.impactZ * kick * 0.11
+    b.head.rotation.x += m.impactZ * kick * 0.19
+    b.head.rotation.y += m.impactX * kick * 0.19
     for (const l of sides) {
       l.upper.rotation.z += l.s * (l.s === m.bad ? 0.28 : 0.18) * kick
       if (!a.crawler && !a.vy)
@@ -582,7 +702,8 @@ export function pose(a, dt, night = 0, player, space) {
   attack(a, m, dt, night)
   if (m.action && !a.crawler && !a.vy && standingHeight !== hip.position.y) {
     const brace = clamp((standingHeight - hip.position.y) * 6)
-    for (const l of sides) stride(a, l, m, length / a.rig.size, sprint, (spit ? 0.078 : 0) + brace * 0.064)
+    for (const l of sides)
+      stride(a, l, m, length / a.rig.size, sprint, (blood ? 0.069 : spit ? 0.078 : 0) + brace * 0.064)
   }
   if (!dead && !a.crawler) travelPose(a)
   const down = dead ? collapse(a, m, t) : 0
@@ -619,7 +740,25 @@ export function pose(a, dt, night = 0, player, space) {
     r.y += spring.x.y
     r.z += spring.x.z
   }
-  if ((down || m.crawl) && !a.vy) settle(a, m, space, Math.max(down, m.crawl))
+  // Last constraint pass is essential: imported walk clips and damage impulses
+  // both arrive after procedural posing and could straighten an elbow again.
+  if (!dead && !a.crawler) {
+    const flex = a.travel ? 0.44 : m.action ? 0.78 : 0.45 + 0.42 * chaseReach
+    for (const l of sides) {
+      l.fore.rotation.x = clamp(l.fore.rotation.x, -1.61, -flex)
+      // YXZ flips its roll by π past 90° of pitch. Constrain lateral
+      // extension in local vector space instead of clamping Euler roll.
+      local.set(0, -1, 0).applyQuaternion(l.upper.quaternion)
+      if (abs(local.x) > 0.79) {
+        normal.copy(local)
+        normal.x = 0
+        normal.setLength(0.6131)
+        normal.x = Math.sign(local.x) * 0.79
+        l.upper.quaternion.premultiply(turn.setFromUnitVectors(local, normal.normalize()))
+      }
+    }
+  }
+  if ((dead || m.crawl) && !a.vy) settle(a, m, space, Math.max(down, m.crawl))
   else {
     root.updateMatrixWorld(true)
     // Correct tiny sole penetration after damping, keeping the runner's flight phase.

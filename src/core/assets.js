@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { fallbackPump, prepareRanged } from '../combat/rangedModels.js'
 import { files, glbLoader } from './glb.js'
 import { prepareSkin } from '../ai/skins.js'
 import { furnitureMaterials } from '../world/finishes.js'
@@ -81,8 +82,24 @@ async function readModel(id) {
   const result = await attempt(modelPath(id), (url) => loader.loadAsync(url))
   if (!result) return
   const group = result.scene
-  if (['human', 'civilian', 'reaper', 'spitter'].includes(id))
+  if (['human', 'blood', 'reaper', 'spitter'].includes(id))
     return attempt(modelPath(id), () => prepareSkin(id, result))
+  if (id === 'bin')
+    group.traverse((o) => {
+      if (!o.isMesh) return
+      o.material = o.material.clone()
+      o.material.color.setRGB(0.49, 0.75, 0.74)
+      o.material.roughness = 0.92
+    })
+  // The armchair's unlit, high-frequency upholstery ships without mip filtering.
+  if (id === 'chair')
+    group.traverse((o) => {
+      const map = o.material?.map
+      if (!map) return
+      map.generateMipmaps = true
+      map.minFilter = T.LinearMipmapLinearFilter
+      map.needsUpdate = true
+    })
   if (id === 'crate') group.rotation.y = Math.PI
   if (id === 'sofa') {
     group.updateMatrixWorld(true)
@@ -140,7 +157,11 @@ function boxUV(shader) {
  #ifdef USE_INSTANCING
  vec3 p = position*vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
  vec2 u = abs(normal.x)>.5?p.zy:abs(normal.z)>.5?p.xy:p.xz;
+ #ifdef FINE_PLANKS
+ u/=vec2(1.94,1.46);
+ #else
  u/=2.7;
+ #endif
  #ifdef USE_MAP
  vMapUv=u;
  #endif
@@ -156,8 +177,12 @@ function boxUV(shader) {
 export const weapons = {}
 async function loadWeapon(id) {
   const result = await attempt(modelPath(id), (url) => loader.loadAsync(url))
-  if (!result) return
+  if (!result) {
+    if (id === 'shotgun') weapons.shotgun = fallbackPump()
+    return
+  }
   const group = result.scene
+  if (id === 'bow' || id === 'shotgun') return prepareRanged(id, group, weapons)
   if (id === 'pistol') {
     for (const child of [...group.children]) {
       if (child.name.endsWith('_b') || child.name.endsWith('_empty') || child.name.endsWith('_bullet'))
@@ -191,7 +216,9 @@ export async function loadAssets(progress) {
     materials[id] = opts
   }
   for (const id of Object.keys(models))
-    tasks.push(['machete', 'pick', 'mace', 'pistol'].includes(id) ? loadWeapon(id) : loadModel(id))
+    tasks.push(
+      ['machete', 'pick', 'mace', 'pistol', 'bow', 'shotgun'].includes(id) ? loadWeapon(id) : loadModel(id),
+    )
   ;['quarry_03', 'dikhololo_night'].forEach((n, i) =>
     tasks.push(
       attempt(root + 'hdri/' + n + '_1k.hdr', (url) => new RGBELoader().loadAsync(url)).then((t) => {
@@ -203,6 +230,7 @@ export async function loadAssets(progress) {
   await Promise.all(tasks.map((t) => t.then(() => progress(++done / tasks.length))))
   for (const id in materials) {
     const m = new T.MeshStandardMaterial(materials[id])
+    if (id === 'wood') m.defines = { FINE_PLANKS: 1 }
     m.onBeforeCompile = boxUV
     materials[id] = m
   }

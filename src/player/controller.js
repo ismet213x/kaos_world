@@ -1,3 +1,4 @@
+import { aim, eyes, trace } from '../combat/queries.js'
 import { catchBar, inReach, hanging, timberTop } from '../parkour/hang.js'
 import { clamp, mix, towns } from '../core/config.js'
 import { emit } from '../core/state.js'
@@ -35,6 +36,7 @@ export function streetStart(space, previous, rng = Math.random) {
   return spots[Math.floor(rng() * spots.length)] ?? { x: 0, y: terrain(0, 18), z: 18, yaw: 0 }
 }
 export class Controller {
+  maxStamina = 140
   constructor(space, spawn = streetStart(space)) {
     this.space = space
     this.spawn = spawn
@@ -53,6 +55,9 @@ export class Controller {
       pitch: this.spawn.pitch ?? -0.035,
       airTime: 0,
       landing: 0,
+      landingTime: 0,
+      airScale: 1,
+      onTerrain: false,
       health: 100,
       maxHealth: 100,
       savedHealth: null,
@@ -61,12 +66,12 @@ export class Controller {
       armor: 0,
       boost: 0,
       wrap: 0,
-      stamina: 100,
+      stamina: this.maxStamina,
       ground: true,
       height: stand,
       eye: 1.62,
       walk: 0,
-      stepTime: 0,
+      reachTime: 0,
       roll: 0,
       rolling: 0,
       coyote: 0.105,
@@ -95,7 +100,8 @@ export class Controller {
     )
   }
   floor(x, z, cap) {
-    let y = terrain(x, z),
+    const groundHeight = terrain(x, z)
+    let y = groundHeight,
       mat = groundType(x, z)
     for (const b of this.near) {
       if (!intersects(b, x, z, radius)) continue
@@ -117,6 +123,7 @@ export class Controller {
       y = top
       mat = 'wood'
     })
+    this.floorIsTerrain = y === groundHeight
     this.surface = mat
     return y
   }
@@ -125,8 +132,10 @@ export class Controller {
     const x = axis === 'x' ? this.x + delta : this.x,
       z = axis === 'z' ? this.z + delta : this.z
     if (Math.max(Math.abs(x), Math.abs(z)) >= 749.6) return
-    const cap = this.y + (this.ground ? step : 0.004)
-    let y = this.floor(x, z, cap)
+    // In flight the heightfield is a floor, not a vertical wall. Resolve
+    // it after both axes and the vertical displacement of the same substep.
+    const cap = this.y + step
+    const y = this.ground ? this.floor(x, z, cap) : terrain(x, z)
     if (y <= cap && this.clear(x, Math.max(y, this.y), z)) {
       this[axis] += delta
       if (this.ground && y >= this.y - step) this.y = y
@@ -140,10 +149,13 @@ export class Controller {
     this.slide = this.roll = this.rolling = this.buffer = this.coyote = 0
     this.height = stand
     this.eye = 1.62
+    this.airScale = 1
+    this.onTerrain = false
+    this.landingTime = 0
     this.safeLanding = !this.flying
     if (this.flying) return
     const { x, z } = this
-    this.near = this.space.nearby(x, z, 3, this.near)
+    this.near = this.space.nearby(x, z, 3, this.near, true)
     this.y = Math.max(this.y, terrain(x, z))
     // Resolve overlapping solids from below without skipping a clear interior.
     let top
@@ -155,6 +167,13 @@ export class Controller {
         if (roof > this.y && roof - b.h < this.y + stand) this.y = roof
       }
     } while (this.y > top)
+  }
+  grade(dx, dz, distance) {
+    if (distance < 0.001) return 0
+    const scale = 0.5 / distance
+    return (
+      terrain(this.x + dx * scale, this.z + dz * scale) - terrain(this.x - dx * scale, this.z - dz * scale)
+    )
   }
   vertical(dt) {
     const p = this.y
@@ -170,18 +189,32 @@ export class Controller {
           }
         }
     const floor = this.floor(this.x, this.z, p + 0.01)
-    if (next <= floor && this.vy <= 0) {
+    this.onTerrain = this.floorIsTerrain
+    if (next <= floor && (this.vy <= 0 || this.onTerrain)) {
       if (!this.ground) {
-        const hit = -this.vy
-        if (hit > 3) this.landing = Math.min(1, hit / 8)
+        // Only the velocity into the hillside contributes to the landing.
+        // A real fall from a roof or cliff retains its vertical impact.
+        let hit = -this.vy
+        if (this.onTerrain && this.jumped && !this.leap) {
+          const speed = Math.hypot(this.vx, this.vz)
+          const slope = this.grade(this.vx, this.vz, speed)
+          const normalSpeed = (hit + slope * speed) / Math.hypot(1, slope)
+          hit = Math.max(hit - 6, normalSpeed)
+        }
+        if (hit > 3) {
+          this.landingTime = 1
+          this.landing = Math.min(1, hit / 8)
+        }
         if (hit > 9 && this.roll > 0) {
           this.rolling = 0.49
           emit('sound', 'slide')
         }
-        if (hit > 13 && !this.safeLanding) this.health = Math.max(0, this.health - (hit - 13) * 5 * (this.rolling > 0 ? 0.35 : 1))
+        if (hit > 13 && !this.safeLanding)
+          this.health = Math.max(0, this.health - (hit - 13) * 5 * (this.rolling > 0 ? 0.35 : 1))
         if (hit > 3) emit('sound', 'land')
       }
       this.leap = null
+      this.airScale = 1
       this.y = floor
       this.vy = 0
       this.ground = true
@@ -189,6 +222,7 @@ export class Controller {
       this.jumped = false
       this.coyote = 0.105
     } else {
+      this.onTerrain = false
       this.y = next
       this.ground = false
     }
@@ -259,23 +293,14 @@ export class Controller {
     }
   }
   interact(e, w) {
-    let nearest,
-      dist = 2.28
-    for (const o of this.space.doors) {
-      const d = Math.hypot(o.x - this.x, o.z - this.z)
-      if (
-        Math.abs(o.y - this.y) < 1.8 &&
-        d < dist &&
-        (o.x - this.x) * this.fx + (o.z - this.z) * this.fz > -0.08
-      ) {
-        nearest = o
-        dist = d
-      }
-    }
+    const hit = this.doorHit?.() ?? trace(this.space, eyes(this), aim(this), 2.55)
+    const nearest = hit.solid?.door && this.space.doors.find((o) => o.body === hit.solid)
     if (nearest) {
       this.prompt = nearest.locked ? 'KİLİTLİ — SİLAH ODASI' : '[E] Kapıyı ' + (nearest.open ? 'Kapat' : 'Aç')
       if (e && !nearest.locked) {
         nearest.open = !nearest.open
+        nearest.body.passPlayer = true
+        this.reachTime = 0.32
         emit('sound', 'door')
       }
       return
@@ -334,10 +359,12 @@ export class Controller {
       s = key('KeyS')
     const crouch = key('KeyC') || key('ControlLeft') || key('ControlRight')
     const pressed = tap('KeyC') || tap('ControlLeft') || tap('ControlRight')
+    this.reachTime = Math.max(0, (this.reachTime || 0) - dt)
     this.prompt = ''
     this.airTime = this.ground ? 0 : this.airTime + dt
-    this.landing = Math.max(0, this.landing - dt * 4.6)
-    this.near = this.space.nearby(this.x, this.z, 3, this.near)
+    this.landingTime = Math.max(0, this.landingTime - dt * 4.6)
+    if (!this.landingTime) this.landing = 0
+    this.near = this.space.nearby(this.x, this.z, 3, this.near, true)
     this.fx = -Math.sin(this.yaw)
     this.fz = -Math.cos(this.yaw)
     for (const t of ['slide', 'rolling', 'roll', 'coyote', 'buffer', 'cool'])
@@ -389,8 +416,15 @@ export class Controller {
     if (this.stamina <= 0) this.exhausted = true
     if (this.stamina > 20) this.exhausted = false
     this.sprint = (key('ShiftLeft') || key('ShiftRight')) && a > 0 && !this.exhausted && this.height === stand
-    this.stamina = clamp(this.stamina + (this.sprint ? -8 : this.boost > 0 ? 24 : 12) * dt, 0, 100)
-    const speed = (this.sprint ? 8.35 : this.height === duck ? 2.45 : 4.76) / len,
+    this.stamina = clamp(this.stamina + (this.sprint ? -8 : this.boost > 0 ? 33.6 : 16.8) * dt, 0, this.maxStamina)
+    const dx = this.fx * a - this.fz * b,
+      dz = this.fz * a + this.fx * b
+    const surfaceSpeed = this.sprint ? 8.35 : this.height === duck ? 2.45 : 4.76
+    const terrainStep = this.ground && Math.abs(this.y - terrain(this.x, this.z)) < 0.002
+    const slope = terrainStep ? this.grade(dx, dz, Math.hypot(dx, dz)) : 0
+    // Preserve speed measured along the surface, including diagonal traversals.
+    const scale = this.ground ? 1 / Math.hypot(1, slope) : this.airScale
+    const speed = (surfaceSpeed * scale) / len,
       k = (this.ground ? 48 : 16) * dt
     if (this.leap) {
       this.leap.time += dt
@@ -399,8 +433,8 @@ export class Controller {
       this.vx *= 1 - dt * 1.25
       this.vz *= 1 - dt * 1.25
     } else {
-      this.vx = approach(this.vx, (this.fx * a - this.fz * b) * speed, k)
-      this.vz = approach(this.vz, (this.fz * a + this.fx * b) * speed, k)
+      this.vx = approach(this.vx, dx * speed, k)
+      this.vz = approach(this.vz, dz * speed, k)
     }
     if (this.jumped && !this.ground) {
       const tryGrab = jump || (this.leap && this.leap.time > 0.13 && (key('Space') || this.leap.buffer))
@@ -428,6 +462,19 @@ export class Controller {
         return
       }
       this.vy = 7.37
+      this.airScale = 1
+      if (terrainStep) {
+        const v = Math.hypot(this.vx, this.vz)
+        const grade = this.grade(this.vx, this.vz, v)
+        this.airScale = 1 / Math.hypot(1, grade)
+        const planar = Math.min(v, surfaceSpeed * this.airScale)
+        if (v > planar) {
+          this.vx *= planar / v
+          this.vz *= planar / v
+        }
+        this.vy += grade * planar * (grade > 0 ? 0.62 : 0.78)
+      }
+      this.landing = this.landingTime = 0
       this.coyote = this.buffer = 0
       this.ground = false
       this.jumped = true
@@ -439,15 +486,14 @@ export class Controller {
     for (let i = 0; i < n; i++) {
       this.moveAxis('x', (this.vx * dt) / n)
       this.moveAxis('z', (this.vz * dt) / n)
+      this.vertical(dt / n)
     }
-    this.vertical(dt)
-    const v = Math.hypot(this.vx, this.vz)
+    const v = Math.hypot(this.vx, this.vz) / (terrainStep ? scale : 1)
     if (this.ground && v > 0.35) {
-      this.walk += v * dt * 1.98
-      this.stepTime += v * dt
-      if (this.stepTime > 1.63) {
-        this.stepTime = 0
-        emit('sound', this.surface)
+      const oldBeat = Math.floor(this.walk / Math.PI)
+      this.walk += v * dt * (this.sprint ? 1.43 : 1.85)
+      if (!this.slide && !this.rolling && Math.floor(this.walk / Math.PI) !== oldBeat) {
+        emit('sound', { step: this.surface, intensity: crouch ? 0.38 : this.sprint ? 1 : 0.71 })
       }
     }
   }

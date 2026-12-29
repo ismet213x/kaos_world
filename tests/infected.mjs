@@ -32,6 +32,7 @@ try {
   await page.click('#play:enabled', { timeout: 90000 })
   await page.waitForFunction(() => kaos.state.mode === 'play')
   for (const [quality, far, size] of [
+    ['ultraLow', 68, 512],
     ['low', 105, 1024],
     ['high', 200, 3072],
     ['medium', 145, 2048],
@@ -110,7 +111,7 @@ try {
         ? ['walker']
         : swell
           ? ['spitter']
-          : ['walker', 'runner', 'spitter', 'walker', 'reaper', 'walker']
+          : ['walker', 'runner', 'spitter', 'walker', 'reaper', 'blood']
       types.forEach((type, i) => {
         const a = spawn(
           type,
@@ -131,7 +132,7 @@ try {
         }
         if (mode === 'chase') {
           a.aggro = 4
-          const d = type === 'runner' ? 4.73 : type === 'walker' ? 1.21 : 1.35
+          const d = type === 'blood' ? 9.55 : type === 'runner' ? 4.73 : type === 'walker' ? 1.21 : 1.35
           a.z -= d * 0.5
           for (let j = 0; j < 30; j++) {
             a.time += 1 / 60
@@ -144,6 +145,10 @@ try {
           a.missing.leftLeg = true
           if (i % 2) a.missing.leftArm = true
           p.pitch = -0.54
+        }
+        if (mode === 'bellow' && type === 'blood') {
+          a.aggro = 4
+          a.roar = 0.97
         }
         if (swell) a.action = { name: 'spit', wind: 0.85, count: 0, time: 0.755 }
         if (fall) {
@@ -193,6 +198,7 @@ try {
   const reports = {}
   for (const mode of [
     'line',
+    'bellow',
     'face',
     'swell',
     'attack',
@@ -216,7 +222,7 @@ try {
   ]) {
     await page.evaluate((v) => window.arrange(v), mode)
     await shot(mode)
-    if (['line', 'profile', 'chase', 'attack', 'fallen', 'crawl', 'stagger'].includes(mode)) {
+    if (['line', 'bellow', 'profile', 'chase', 'attack', 'fallen', 'crawl', 'stagger'].includes(mode)) {
       reports[mode] = await page.evaluate(async () =>
         (await import('/tests/skinCheck.js')).inspectSkins(kaos.combat.ai.skins),
       )
@@ -225,11 +231,17 @@ try {
       const checks = reports.line
       assert.equal(checks.length, 6)
       assert.equal(new Set(checks.map((v) => v.model)).size, 4)
-      for (const c of checks)
+      assert.equal(checks.filter((c) => c.model === 'human').length, 3)
+      for (const c of checks) {
+        const heavy = c.model === 'blood'
         assert.ok(
-          c.longest < 0.42 && Math.abs(c.low) < 0.04 && c.hi > 1.56 && c.hi < 1.96 && c.mixer,
+          c.longest < 0.42 &&
+            Math.abs(c.low) < 0.04 &&
+            (heavy ? c.hi > 2.12 && c.hi < 2.76 : c.hi > 1.56 && c.hi < 1.96),
           JSON.stringify(c),
         )
+        assert.equal(c.mixer, ['spitter', 'reaper'].includes(c.model))
+      }
     }
   }
   ;(await import('node:fs')).writeFileSync(path + 'edges.json', JSON.stringify(reports))
@@ -242,7 +254,12 @@ try {
     const { p, world, combat } = kaos
     const { getTerrainHeight } = await import('/src/world/terrain.js')
     const b = world.hangBars.find(
-      (v) => v.board && v.nz === -1 && Math.abs(v.rise) > 0.09 && v.y - getTerrainHeight(v.x, v.z) < 2 && Math.abs(v.x) < 50,
+      (v) =>
+        v.board &&
+        v.nz === -1 &&
+        Math.abs(v.rise) > 0.09 &&
+        v.y - getTerrainHeight(v.x, v.z) < 2 &&
+        Math.abs(v.x) < 50,
     )
     const x = b.x,
       z = b.z + b.nz * 0.64

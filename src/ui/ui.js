@@ -1,5 +1,5 @@
 import { state, toggleTime, setHour, phase } from '../core/state.js'
-import { safeZones, pois, random, cycle } from '../core/config.js'
+import { safeZones, lairs, pois, random, cycle } from '../core/config.js'
 import { getTerrainHeight as H, roads, trails } from '../world/terrain.js'
 export const el = (id) => document.getElementById(id)
 export function prepare() {
@@ -100,6 +100,7 @@ export function bind(p, input, combat) {
   return mode
 }
 function markers(p, fn) {
+  for (const o of lairs) fn(o, "✦", o.color, false, false)
   for (const o of [...pois, ...safeZones]) {
     const safe = o.zoneType === 'safeZones',
       town = o.zoneType === 'town'
@@ -167,9 +168,9 @@ function drawMap(p, loot) {
   g.shadowColor = '#111'
   g.shadowBlur = 6
   markers(p, (o, icon, color, safe, town) => {
-    g.fillStyle = loot.visited.has(o) ? color : '#b2b3a9'
+    g.fillStyle = o.boss || loot.visited.has(o) ? color : '#b2b3a9'
     if (loot.opened.has(o)) icon = '✓'
-    else if (!loot.visited.has(o) && !safe) icon = '◇'
+    else if (!o.boss && !loot.visited.has(o) && !safe) icon = '◇'
     g.font = 'bold 48px Arial'
     g.fillText(icon, o.x + (safe ? -30 : 0), o.z + 14)
     if (!safe) {
@@ -263,6 +264,7 @@ export function hud(p, prompt) {
     el('hurt').style.opacity = (1 - hp / p.maxHealth) ** 2
   }
   label('life', hp)
+  if (el('energy').max !== p.maxStamina) el('energy').max = p.maxStamina
   if (el('energy').value !== stamina) el('energy').value = stamina
   label('prompt', p.hang ? p.prompt : prompt || p.prompt)
   const safe = safeZones.some(
