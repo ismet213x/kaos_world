@@ -8,7 +8,9 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { weapons } from '../core/assets.js'
 import { clamp, mix, smooth } from '../core/config.js'
 import { surface } from '../ai/surfaces.js'
-import { sculpt } from '../ai/sculpt.js'
+import { gripWorld } from './beast.js'
+import { alignFist, connectWrist, seatGrip } from './wrist.js'
+import { korHand, poseKor } from './kor.js'
 import { joint } from '../ai/shapes.js'
 import { V } from './queries.js'
 import { flexBow } from './rangedModels.js'
@@ -32,78 +34,33 @@ const pos = new V(),
   base = new V(),
   vec = new V(),
   angle = new T.Euler(),
+  bladeTwist = new T.Quaternion(),
   orientation = new T.Quaternion()
 function arm(scene, grip, s, mt) {
   const hand = joint(grip),
     palm = joint(hand, s * 0.035, -0.006, 0.012),
     digits = []
-  piece(palm, rounded, mt.leather, 0, 0, 0, 0.043, 0.095, 0.079)
-  piece(palm, rounded, mt.pad, s * 0.019, 0.002, 0.003, 0.012, 0.075, 0.062)
   for (let i = 0; i < 4; i++) {
-    const digit = joint(hand, s * (0.035 - 0.001 * i), 0.031 - i * 0.0195, -0.01)
-    const hinge = joint(digit, -s * 0.023, 0, -0.017)
-    const tip = joint(hinge, -s * (i === 3 ? 0.021 : 0.028), 0, 0.003)
-    const width = i === 3 ? 0.016 : i === 2 ? 0.018 : 0.019
-    const base = piece(digit, sculpt.finger, mt.leather, -s * 0.011, 0, -0.008, width * 1.17, 0.039, 0.024)
-    base.rotation.set(0, -s * 0.63, -s * Math.PI * 0.5, 'YXZ')
-    piece(hinge, sculpt.finger, mt.pad, -s * 0.007, 0, 0, width * 1.11, 0.024, 0.022).rotation.z = -s * 1.57
-    piece(hinge, sculpt.finger, mt.skin, -s * 0.019, 0, 0.001, width, 0.032, 0.018).rotation.set(
-      0,
-      s * 0.155,
-      -s * 1.57,
-      'YXZ',
-    )
-    piece(tip, sculpt.finger, mt.skin, -s * 0.003, 0, 0.011, 0.016, width * 1.79, width * 0.96).rotation.set(
-      -1.57,
-      -s * 0.24,
-      0,
-      'YXZ',
-    )
-    piece(tip, rounded, mt.nail, -s * 0.011, 0, 0.018, 0.0025, 0.009, 0.01).rotation.y = -s * 0.24
+    const digit = joint(hand)
+    joint(digit)
     digits.push(digit)
-    piece(palm, rounded, mt.pad, s * 0.019, 0.03 - i * 0.0195, -0.018, 0.014, width, 0.032)
-    piece(palm, rounded, mt.seam, s * 0.025, 0.032 - i * 0.0195, 0.013, 0.003, 0.002, 0.028)
   }
-  const thumb = joint(hand, s * 0.033, 0.029, 0.034)
-  piece(thumb, sculpt.finger, mt.leather, -s * 0.017, 0, 0, 0.026, 0.052, 0.028).rotation.set(
-    0,
-    -s * 0.14,
-    -s * 1.79,
-    'YXZ',
-  )
-  piece(thumb, sculpt.finger, mt.skin, -s * 0.046, 0.005, -0.011, 0.023, 0.042, 0.022).rotation.set(
-    0,
-    -s * 0.58,
-    -s * 1.62,
-    'YXZ',
-  )
-  piece(thumb, rounded, mt.nail, -s * 0.054, 0.008, -0.004, 0.014, 0.011, 0.0026).rotation.y = -s * 0.55
-  const wrist = joint(hand, s * 0.036, -0.022, 0.055)
+  const thumb = joint(hand)
+  const wrist = joint(hand, s * 0.034, -0.01, 0.087)
   const fore = joint(scene)
-  piece(fore, taper, mt.skin, 0, 0.012, 0, 0.092, 0.144, 0.084)
-  piece(fore, taper, mt.sleeve, 0, -0.116, 0, 0.15, 0.216, 0.148)
-  for (let i = 0; i < 4; i++)
+  piece(fore, taper, mt.sleeve, 0, -0.14, 0, 0.138, 0.22, 0.13)
+  for (let i = 0; i < 3; i++)
     piece(
       fore,
       taper,
-      i === 2 ? mt.seam : mt.sleeve,
+      i === 1 ? mt.seam : mt.sleeve,
       0,
-      -0.033 - i * 0.019,
+      -0.04 - i * 0.012,
       0,
-      0.141 + i * 0.005,
-      0.029,
-      0.132 + i * 0.007,
-    ).rotation.x = 0.055 * i
-  piece(fore, taper, mt.leather, 0, 0.064, 0, 0.103, 0.048, 0.094)
-  piece(fore, taper, mt.pad, 0, 0.053, 0, 0.106, 0.008, 0.097)
-  for (let i = 0; i < 3; i++)
-    piece(fore, ball, mt.scar, s * -0.015, 0.008 - i * 0.011, 0.043, 0.033, 0.003, 0.005).rotation.z = 0.36
-  if (s < 0) {
-    const watch = piece(fore, rounded, mt.pad, 0.009, 0.064, 0.045, 0.061, 0.048, 0.017)
-    piece(watch, rounded, mt.dial, 0, 0, 0.53, 0.81, 0.68, 0.1)
-    for (let j = 0; j < 6; j++) piece(watch, rounded, mt.pad, -0.28 + j * 0.104, 0, 0.6, 0.065, 0.32, 0.022)
-    for (let j = 0; j < 4; j++) piece(watch, rounded, mt.dial, -0.28 + j * 0.104, 0, 0.62, 0.034, 0.23, 0.021)
-  }
+      0.124 + i * 0.005,
+      0.016,
+      0.12 + i * 0.005,
+    )
   const stains = []
   for (let j = 0; j < 3; j++) {
     const streak = piece(
@@ -120,18 +77,17 @@ function arm(scene, grip, s, mt) {
     streak.rotation.z = 0.24 + j * 0.12
     stains.push(streak)
   }
-  for (let j = 0; j < 3; j++)
-    piece(fore, ball, mt.scar, s * 0.015, 0, 0.04, 0.003, 0.062, 0.006).rotation.z = 0.13 * j
-  for (let j = 0; j < 3; j++)
-    piece(fore, taper, mt.wrap, 0, 0.037 - j * 0.01, 0, 0.108, 0.012, 0.102).rotation.x = 0.06 * (j - 1)
-  return { hand, wrist, fore, digits, thumb, stains, s }
+  const sleeve = fore.children.map((mesh) => ({ mesh, y: mesh.position.y, scale: mesh.scale.clone() }))
+  const result = { hand, wrist, fore, digits, thumb, stains, s, sleeve }
+  korHand(result, mt)
+  return result
 }
 function weaponModel(parent, w, index, mt) {
   const group = joint(parent),
-    model = weapons[w.id]
+    model = weapons[w.id]?.clone(true)
   const dirt = { value: 0 }
   if (index > 4) {
-    if (model) group.add(model.clone())
+    if (model) group.add(model)
     return { group, dirt }
   }
   if (model) {
@@ -140,7 +96,21 @@ function weaponModel(parent, w, index, mt) {
     else {
       model.position.y = [0.083, 0.206, 0.017][index]
       model.rotation.y = [1.15, 0.31, 0][index]
-      if (index === 2) model.scale.set(1.15, 1.11, 1.15)
+      if (index === 2) {
+        model.scale.setScalar(1.12)
+        // The crown is the outermost contact on the original ornate mace.
+        const spike = new T.ConeGeometry(0.014, 0.064, 7)
+        const iron = finish(0x645953, 0.48)
+        iron.metalness = 0.64
+        for (let n = 0; n <= 8; n++) {
+          const angle = (Math.PI * n) / 4
+          const normal = n === 8 ? new V(0, 1, 0) : new V(Math.cos(angle), 0.35, Math.sin(angle)).normalize()
+          const tip = new T.Mesh(spike, iron)
+          tip.position.set(0, 0.548, 0).addScaledVector(normal, 0.066)
+          tip.quaternion.setFromUnitVectors(up, normal)
+          group.add(tip)
+        }
+      }
       model.traverse((o) => {
         if (!o.isMesh) return
         const mat = (o.material = o.material.clone())
@@ -175,17 +145,15 @@ export class ViewModel {
   sway = new V()
   constructor() {
     const mt = {
-      wrap: finish(0x83735a),
+      vein: finish(0x732622, 0.55, 'hand'),
       skin: finish(0x99735f, 0.92, 'hand'),
-      nail: finish(0xa0806a, 0.74, 'hand'),
-      scar: finish(0x76483b),
       leather: finish(0x382f29, 0.88),
       pad: finish(0x191c1a, 0.6),
-      sleeve: finish(0x494b3b, 0.95, 'denim'),
+      sleeve: finish(0x262d3a, 0.95, 'denim'),
       seam: finish(0x33372b),
       blood: finish(0x672019),
-      dial: new T.MeshBasicMaterial({ color: 0x94c481 }),
     }
+    mt.skin.vertexColors = mt.vein.vertexColors = true
     this.mt = mt
     Object.assign(mt.blood, { ...surface('pool'), transparent: true, depthWrite: false, opacity: 0.75 })
     this.grip = joint(this.scene)
@@ -197,8 +165,8 @@ export class ViewModel {
     this.nocked = weapons.arrow?.clone() ?? new T.Group()
     this.models[5].group.add(this.nocked)
     this.arms = [arm(this.scene, this.grip, 1, mt), arm(this.scene, this.grip, -1, mt)]
-    this.slide = weapons.pistol?.getObjectByName('service_pistol_slide_a')
-    this.mag = weapons.pistol?.getObjectByName('service_pistol_magazine_loaded')
+    this.slide = this.models[3].group.getObjectByName('service_pistol_slide_a')
+    this.mag = this.models[3].group.getObjectByName('service_pistol_magazine_loaded')
     this.muzzle = joint(this.grip, 0, 0.061, -0.174)
     const pixels = new Uint8Array(64 * 64 * 4)
     for (let i = 0; i < 4096; i++) {
@@ -247,7 +215,19 @@ export class ViewModel {
     this.block = 0
     this.land = 0
   }
+  lockRig = new T.Group()
+  pullback = 0
+  lastGrip = new V()
+  lastGripTurn = new T.Quaternion()
+  bladeScale = 1
+  releaseGrip() {
+    if (!this.lockRig.parent) return
+    for (const a of this.arms) this.scene.add(a.hand, a.fore)
+    this.lockRig.removeFromParent()
+  }
   reset() {
+    this.releaseGrip()
+    this.pullback = 0
     this.inertia = null
     this.sway.set(0, 0, 0)
     this.lastYaw =
@@ -271,6 +251,15 @@ export class ViewModel {
       gun = i === 3 || c.shotgun,
       heavy = i === 1 || i === 2
     const fists = i === 4
+    const latch = c.contacts?.latch
+    const locked = c.attack?.grab && camera && world.isScene && !gripping
+    if (locked) {
+      if (!this.lockRig.parent) world.add(this.lockRig)
+      this.lockRig.position.copy(camera.position)
+      this.lockRig.quaternion.copy(camera.quaternion)
+      this.lockRig.updateMatrixWorld(true)
+    } else this.releaseGrip()
+    this.beastWeight = mix(this.beastWeight || 0, p.beast ? 1 : 0, 1 - Math.exp(-dt * 6))
     if (c.equip > 0.24) this.raise = smooth((0.41 - c.equip) / 0.17)
     else this.raise = c.attack?.punch ? 0 : Math.max(0, this.raise - dt / 0.24)
     this.airPose = mix(this.airPose, +!!(!p.flying && !p.ground && !p.ladder && !p.mantle), k)
@@ -290,7 +279,7 @@ export class ViewModel {
     this.muzzle.scale.setScalar(c.shotgun ? 1.85 : 1)
     this.models.forEach((o, j) => {
       if (!o) return
-      o.group.visible = !gripping && i === j
+      o.group.visible = !p.beast && !gripping && i === j && !latch
       o.dirt.value = c.dirt[j]
     })
     this.muzzle.position.set(0, c.shotgun ? 0.086 : 0.061, c.shotgun ? -0.715 : -0.174)
@@ -350,15 +339,18 @@ export class ViewModel {
       )
       const dir = vec.set(heavy ? 0.38 : 0.34, 1, heavy ? -1.11 : -0.91).normalize()
       if (c.attack) {
-        const { direction, blend, forward, f } = strike
+        const { direction, blend, f } = strike
         const active = blend
         dir.lerp(direction, active).normalize()
-        // The striking edge, not the wrist, crosses the sight line.
-        const extent = i === 1 ? 0.864 : i === 2 ? 0.535 : forward > 0.2 ? 0.593 : 0.434
-        const peak = Math.sin(f * Math.PI) ** 2
-        const x = mix(direction.x * 0.4, -extent * direction.x, peak)
-        const y = mix(direction.y * 0.31 - 0.115, -extent * direction.y, peak)
-        g.position.lerp(pos.set(x, y, -0.48 - 0.12 * peak - forward * 0.12), blend)
+        if (strike.handle) g.position.lerp(strike.handle, blend)
+        else {
+          // The striking edge crosses the sight line at the apex.
+          const extent = i === 1 ? 0.864 : 0.535
+          const peak = Math.sin(f * Math.PI) ** 2
+          const x = mix(direction.x * 0.4, -extent * direction.x, peak)
+          const y = mix(direction.y * 0.31 - 0.115, -extent * direction.y, peak)
+          g.position.lerp(pos.set(x, y, -0.48 - 0.12 * peak), blend)
+        }
       }
       if (gun)
         g.rotation.set(
@@ -371,7 +363,10 @@ export class ViewModel {
         dir.lerp(pos.set(-0.93, 0.43, -0.26), this.block).normalize()
         g.quaternion.setFromUnitVectors(up, dir)
         if (strike)
-          g.rotateY(strike.blend * (c.attack.combo === 1 ? -0.87 : 0.75) * Math.sin(strike.f * Math.PI))
+          g.rotateY(
+            strike.blend *
+              (strike.roll ?? (c.attack.combo === 1 ? -0.87 : 0.75) * Math.sin(strike.f * Math.PI)),
+          )
       }
       g.position.x += this.sway.x + step * 0.014 - this.run * 0.095 - this.block * 0.05
       g.position.y +=
@@ -450,12 +445,55 @@ export class ViewModel {
       if (p.wrap > 0) g.position.y -= 0.31 * Math.sin((Math.PI * p.wrap) / 0.85)
     }
     carryMotion(this, p, c, dt, gripping || fists)
+    if (strike?.handle && !latch) {
+      // Cancel remaining guard, sprint and bob offsets only as the edge
+      // crosses the sight line, then ease back into the carry animation.
+      const cut = Math.sin(strike.f * Math.PI) ** 2
+      g.position.lerp(strike.handle, cut)
+      orientation.setFromUnitVectors(up, strike.direction)
+      orientation.multiply(bladeTwist.setFromAxisAngle(up, strike.roll))
+      g.quaternion.slerp(orientation, cut)
+    }
+    this.models[0].group.scale.setScalar(1)
+    if (latch && camera) {
+      // Project the actual clone handle through the world lens, then compensate
+      // for the shorter viewmodel lens. The weapon itself never changes cameras.
+      latch.node.updateMatrixWorld(true)
+      latch.art.getWorldPosition(pos)
+      if (!latch.mace) {
+        camera.worldToLocal(pos)
+        const k = Math.tan((this.camera.fov * Math.PI) / 360) / Math.tan((camera.fov * Math.PI) / 360)
+        g.position.z = clamp(pos.z, -0.89, -0.51)
+        this.bladeScale = clamp((k * g.position.z) / Math.min(-0.18, pos.z), 0.4, 1.04)
+        pos.applyMatrix4(camera.projectionMatrix)
+      } else pos.project(camera)
+      const span = -g.position.z * 0.59
+      g.position.x = clamp(pos.x, -0.84, 0.84) * span * camera.aspect
+      g.position.y = clamp(pos.y, -0.84, 0.84) * span
+      if (latch.mace) g.position.z += 0.058 * latch.draw
+      latch.node.getWorldQuaternion(orientation)
+      g.quaternion.copy(camera.quaternion).invert().multiply(orientation)
+      this.lastGrip.copy(g.position)
+      this.lastGripTurn.copy(g.quaternion)
+    } else if (this.pullback && c.attack?.extracted) {
+      this.pullback = Math.max(0, this.pullback - dt)
+      const amount = smooth(this.pullback / 0.095)
+      if (i === 0) this.models[0].group.scale.setScalar(mix(1, this.bladeScale, amount))
+      g.position.lerp(this.lastGrip, amount)
+      g.quaternion.slerp(this.lastGripTurn, amount)
+      g.position.z += 0.044 * Math.sin(amount * Math.PI)
+    } else this.pullback = 0
     const wrapping = Math.sin((Math.PI * (p.wrap || 0)) / 0.85)
     for (const a of this.arms) {
       const right = a.s === 1
       // The free hand swings relative to the body, never around the machete handle.
-      const parent = gripping || fists || (!right && (i === 0 || wrapping > 0)) ? this.scene : g
+      const parent = locked
+        ? this.lockRig
+        : gripping || fists || (!right && (i === 0 || wrapping > 0))
+          ? this.scene
+          : g
       if (a.hand.parent !== parent) parent.add(a.hand)
+      if (locked && a.fore.parent !== this.lockRig) this.lockRig.add(a.fore)
       a.hand.rotation.set(0, 0, 0)
       a.hand.visible = a.fore.visible = true
       for (const d of a.digits) {
@@ -477,11 +515,11 @@ export class ViewModel {
           const release = c.cool / 0.46,
             nock = Math.sin(Math.PI * release)
           a.hand.position.set(
-            0.039 + 0.105 * nock,
-            0.016 - 0.179 * nock,
+            0.015 + 0.105 * nock,
+            0.005 - 0.179 * nock,
             0.147 + 0.448 * d + 0.422 * smooth((release - 0.35) / 0.65),
           )
-          a.hand.rotation.set(-0.2, 0.28, 0.22 + nock * 0.31)
+          a.hand.rotation.set(-0.09, 0.32, 0.97 + 0.32 * d + nock * 0.31)
           for (let j = 0; j < a.digits.length; j++) {
             const digit = a.digits[j]
             digit.rotation.y = (j < 2 ? 0.22 : 0.49) - release * 0.62
@@ -490,20 +528,21 @@ export class ViewModel {
         }
       } else if (c.shotgun && !right) {
         a.hand.position.set(
-          -0.022 - 0.047 * tilt + 0.017 * feed,
-          0.024 - 0.152 * tilt + 0.117 * feed,
+          -0.006 - 0.047 * tilt + 0.017 * feed,
+          -0.014 - 0.124 * tilt + 0.117 * feed,
           -0.37 + 0.128 * cycle + 0.212 * feed,
         )
-        a.hand.rotation.set(1.49 - 0.67 * feed, 0.09, 0.14 - 0.61 * feed)
+        a.hand.rotation.set(1.23 - 0.41 * feed, 0.18, 0.67 - 1.14 * feed)
         for (const digit of a.digits) digit.children[0].rotation.y = -0.77 + 0.54 * feed
       } else if (right) {
         a.hand.position.set(0, heavy && strike ? 0.03 * strike.f * strike.blend : 0, 0)
         if (gun) {
           if (c.shotgun) {
-            a.hand.position.y = 0.021
-            a.hand.rotation.x = -0.26
+            a.hand.position.set(0, -0.009, 0.035)
+            a.hand.rotation.set(-0.26, 0, 0.64)
             for (const d of a.digits) d.children[0].rotation.y = 0.74
           }
+          if (!c.shotgun) a.hand.position.set(0.007, -0.015, 0.039)
           a.digits[0].rotation.y = -0.58
           a.digits[0].children[0].rotation.y = 0.42
         } else for (const d of a.digits) d.children[0].rotation.y = i === 0 ? 0.23 : i === 2 ? 0.145 : 0.06
@@ -516,20 +555,27 @@ export class ViewModel {
         a.hand.rotation.y = 0.44 + (strike ? strike.f * 0.42 * strike.blend : 0)
       } else if (gun) {
         a.hand.position.set(
-          -0.021 - rack * 0.028,
-          -0.028 + 0.095 * rack - 0.23 * Math.sin(clamp((load - 0.06) / 0.65) * Math.PI),
-          -0.017,
+          -0.008 - rack * 0.028,
+          -0.023 + 0.095 * rack - 0.23 * Math.sin(clamp((load - 0.06) / 0.65) * Math.PI),
+          0.023,
         )
         a.hand.rotation.y = 0.33
       } else {
         const pump = this.run * speed * (0.5 - 0.5 * Math.sin(p.walk))
-        const lift = Math.max(jump, this.block, c.attack ? swing(c.attack).blend : 0)
+        const lift = Math.max(jump, this.block, strike?.blend || 0)
+        const tuck = strike?.handle ? strike.blend * smooth((0.15 - g.position.x) / 0.34) : 0
         a.hand.position.set(
-          -0.28 + pump * 0.056 + lift * 0.035,
-          -0.36 + 0.055 * this.run + pump * 0.087 + lift * 0.12 - this.drop * 0.42 - equip * 0.28,
-          -0.375 - pump * 0.093 - lift * 0.066,
+          -0.28 + pump * 0.056 + lift * 0.035 - 0.068 * tuck,
+          -0.36 +
+            0.055 * this.run +
+            pump * 0.087 +
+            lift * 0.12 -
+            0.074 * tuck -
+            this.drop * 0.42 -
+            equip * 0.28,
+          -0.375 - pump * 0.093 - lift * 0.066 + 0.018 * tuck,
         )
-        a.hand.rotation.set(-0.28 + pump * 0.28, 0.44, -0.59 + pump * 0.22)
+        a.hand.rotation.set(-0.28 + pump * 0.28, -0.44, -1.86 + pump * 0.22)
       }
       for (let j = 0; j < a.stains.length; j++)
         a.stains[j].visible = state.gore && c.dirt[i] * a.stains.length > j
@@ -548,17 +594,55 @@ export class ViewModel {
           for (const d of a.digits) d.rotation.y -= reach * 0.91
         }
       }
-      const end = a.wrist.getWorldPosition(pos)
+      poseKor(a, c, gripping, this.beastWeight, this.mt)
       const shrug = p.hang
         ? Math.sin(c.time * 3.25) * 0.014 +
           0.014 * Math.sin(2 * p.hang.step) * p.hang.shimmy +
           (p.stamina < 30 ? 0.006 * Math.sin(c.time * 37) : 0)
         : 0
       base.set(a.s * 0.34, -0.411 + shrug, -0.038)
+      if (c.shotgun && !gripping) {
+        if (right) base.set(0.248, -0.345, 0.088)
+        else base.set(-0.234, -0.48, -0.078)
+      }
+      if (c.bow && right && !gripping) {
+        // Align the drawing elbow with the string, leaving room behind the nock.
+        base.set(0.24, -0.32, 0.095)
+      }
+      if (locked) gripWorld(a, c, camera)
+      if (latch && camera && parent === g) {
+        // Project both handle contact points independently (the off-hand is
+        // farther down the shaft). Retain a little space for finger thickness.
+        pos
+          .set(0, right ? 0 : 0.165, 0)
+          .applyMatrix4(latch.art.matrixWorld)
+          .project(camera)
+        const z = g.position.z - (right ? 0 : 0.088)
+        const span = -z * 0.59
+        pos.set(clamp(pos.x, -0.84, 0.84) * span * camera.aspect, clamp(pos.y, -0.84, 0.84) * span, z)
+        g.worldToLocal(pos)
+        a.hand.position.copy(pos)
+      }
+      if (!gripping && !p.ladder) {
+        if (parent === g) seatGrip(a, base, this.airPose, i < 3)
+        else alignFist(a, base, this.airPose)
+      }
+      const end = a.wrist.getWorldPosition(pos)
+      if (locked) this.lockRig.worldToLocal(end)
       const v = vec.copy(end).sub(base)
-      a.fore.position.lerpVectors(base, end, 0.713)
-      a.fore.scale.y = v.length() / 0.304
-      a.fore.quaternion.setFromUnitVectors(up, v.normalize())
+      const length = v.length()
+      v.normalize()
+      a.fore.position.copy(end).addScaledVector(v, -0.087)
+      a.fore.quaternion.setFromUnitVectors(up, v)
+      // Keep all joints orthonormal. Only sleeve meshes receive length scaling.
+      a.fore.scale.setScalar(1)
+      for (const sleeve of a.sleeve) {
+        sleeve.mesh.position.y = 0.087 + ((sleeve.y - 0.087) * length) / 0.304
+        sleeve.mesh.scale.copy(sleeve.scale).multiplyScalar(a.hand.scale.x)
+        sleeve.mesh.scale.y = (sleeve.scale.y * length) / 0.304
+      }
+      if (locked) v.applyQuaternion(camera.quaternion)
+      connectWrist(a, v, length, this.beastWeight)
     }
     this.scene.environment = world.environment
     this.scene.environmentIntensity = world.environmentIntensity

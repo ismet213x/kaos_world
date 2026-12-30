@@ -2,7 +2,7 @@ import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 
-export const castNames = ['plague', 'overlord', 'pars', 'walker', 'arena', 'foundry', 'chain']
+export const castNames = ['plague', 'overlord', 'kor', 'walker', 'arena', 'foundry', 'chain']
 const cast = new Map()
 export async function loadCast() {
   const loader = new GLTFLoader()
@@ -19,6 +19,9 @@ export async function loadCast() {
       cast.set(id, file)
     }),
   )
+}
+export function korSource() {
+  return cast.get('kor')?.scene
 }
 export function model(id) {
   return clone(cast.get(id).scene)

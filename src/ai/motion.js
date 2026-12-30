@@ -115,7 +115,8 @@ function attack(a, m, dt, n) {
   if (ac) {
     m.action = ac
     m.clock = ac.time - ac.wind
-    if (ac.name === 'leap' && ac.count && !ac.contactTime) ac.contactTime = ac.time - (a.type === 'runner' ? 0.055 : 0)
+    if (ac.name === 'leap' && ac.count && !ac.contactTime)
+      ac.contactTime = ac.time - (a.type === 'runner' ? 0.055 : 0)
   } else if (m.action) {
     if (!m.action.count || a.travel || a.stun || a.dead || (a.crawler && m.action.name !== 'bite'))
       m.action = null
@@ -311,14 +312,15 @@ function dragging(a, m, t) {
     l.shin.rotation.x = 0.22 + 0.17 * sin(a.phase + l.s)
   }
 }
-function collapse(a, m, t) {
+function collapse(a, m, t, progress) {
   const { bones: b, sides } = a.rig,
     spit = a.type === 'spitter',
     runner = a.type === 'runner' || a.type === 'reaper'
-  const blind = a.missing.head ? 0.65 + 0.16 * m.rest : 0
-  const u = clamp((a.age - blind) / (a.type === 'blood' ? 1.09 : spit ? 1.03 : runner ? 0.74 : 0.91))
-  const side = spit || a.type === 'blood' || a.missing.head || (!runner && m.rest < 0.34),
-    prone = runner || a.crawler
+  const blind = a.missing.head && !a.immediateCollapse ? 0.65 + 0.16 * m.rest : 0
+  const u =
+    progress ?? clamp((a.age - blind) / (a.type === 'blood' ? 1.09 : spit ? 1.03 : runner ? 0.74 : 0.91))
+  const side = spit || a.type === 'blood' || a.missing.head || (!a.faceHit && !runner && m.rest < 0.34),
+    prone = (runner && !a.faceHit) || a.crawler
   const f = ramp(u, 0.12, 0.87),
     floor = ramp(u, 0.245, 0.89),
     buckle = pulse(u, 0, 0.29, 0.71),
@@ -353,6 +355,18 @@ function collapse(a, m, t) {
   b.neck.rotation.set(mix(b.neck.rotation.x, 0, f), 0, 0)
   b.head.rotation.set(0, sign * (side ? 0.26 : 1.13) * ramp(f, 0.52, 1), 0.14 * sign * bounce)
   b.jaw.rotation.x = mix(b.jaw.rotation.x, 0.23, f)
+  if (a.faceHit) {
+    // Head recoils ahead of the shoulders, then the knees give way.
+    const whip = pulse(u, 0, 0.103, 0.34)
+    const recoil = pulse(u, 0.049, 0.204, 0.48)
+    b.neck.rotation.x -= 0.27 * whip
+    b.chest.rotation.x -= 0.38 * recoil
+    b.chest.rotation.y += 0.22 * recoil * sign
+    b.head.rotation.x += -0.38 * whip + 0.21 * recoil + 0.16 * bounce
+    b.head.rotation.y = sign * (0.28 * f + 0.48 * whip - 0.12 * recoil)
+    b.head.rotation.z += sign * (0.24 * recoil + 0.11 * f)
+    b.jaw.rotation.x += 0.19 * recoil
+  }
   for (const l of sides) {
     const near = l.s === sign,
       knee = pulse(u, near ? 0.039 : 0.125, 0.37, 0.76)
@@ -457,6 +471,59 @@ function settle(a, m, space, amount) {
     j.updateWorldMatrix(false, true)
   }
 }
+// A short impulse over the current gait. The shoulder girdle lags the
+// waist by 48 ms and both return to the moving base pose, never a prone pose.
+function recoilPose(a, b, sides, dt) {
+  const r = a.reaction,
+    t = (r.age += dt)
+  if (t >= r.duration) {
+    a.reaction = null
+    return
+  }
+  const force = (0.46 + 0.54 * r.power) * (a.crawler ? 0.36 : 1)
+  const body = force * pulse(t, 0, 0.088, r.duration)
+  const lag = force * pulse(t, 0.048, 0.147, r.duration)
+  const side = r.x,
+    hit = r.side
+  const leg = r.zone.endsWith('Leg')
+  if (r.zone === 'gut') {
+    b.lowerSpine.rotation.x += body * (r.mace ? 0.52 : 0.48)
+    b.lowerSpine.rotation.z -= body * side * (r.mace ? 0.61 : 0.42)
+    b.chest.rotation.x += lag * 0.24
+    b.chest.rotation.z += lag * side * 0.27
+    b.neck.rotation.x += lag * 0.22
+  } else if (r.zone === 'head') {
+    const jaw = clamp(r.cheek * 18 + side, -1, 1)
+    b.chest.rotation.x += body * 0.19 * r.z
+    b.chest.rotation.z -= body * jaw * 0.18
+    b.neck.rotation.x += lag * 0.31 * r.z
+    b.head.rotation.x += lag * (0.5 - 0.25 * abs(jaw)) * r.z
+    b.head.rotation.y += lag * 0.71 * jaw
+    b.head.rotation.z -= lag * 0.33 * jaw
+  } else {
+    b.lowerSpine.rotation.z -= body * side * (r.mace ? 0.55 : 0.26)
+    b.lowerSpine.rotation.x += body * r.z * (leg ? 0.08 : 0.24)
+    b.chest.rotation.y += lag * (side * 0.41 + 0.15 * hit)
+    b.chest.rotation.x += lag * r.z * 0.28
+    b.neck.rotation.z += lag * side * 0.26
+  }
+  if (a.dead && r.beast && r.zone === 'torso') b.lowerSpine.rotation.x += 0.76 * body
+  if (!a.dead && !a.crawler) {
+    b.pelvis.position.y -= body * (leg ? 0.105 : 0.061)
+    b.pelvis.position.x += side * 0.048 * body
+    b.pelvis.position.z += r.z * 0.044 * body
+    for (const l of sides) {
+      const same = leg ? l.leg === r.zone : l.s === hit
+      if (same) {
+        l.thigh.rotation.x -= body * (leg ? 0.55 : 0.29)
+        l.thigh.rotation.z -= l.s * body * (leg ? 0.24 : 0.065)
+        l.shin.rotation.x += body * (leg ? 0.72 : 0.43)
+        l.upper.rotation.x += lag * (r.zone === 'gut' ? -0.38 : 0.6)
+        l.upper.rotation.z += l.s * lag * 0.24
+      } else l.fore.rotation.x -= 0.25 * lag
+    }
+  }
+}
 export function pose(a, dt, night = 0, player, space) {
   const { bones: b, root, sides, motion: m, eyes, sac, shade, pouch } = a.rig
   const runner = a.type === 'runner' || a.type === 'reaper',
@@ -550,7 +617,13 @@ export function pose(a, dt, night = 0, player, space) {
   root.position.set(a.x, a.y, a.z)
   root.rotation.set(0, yaw, 0)
   shade.visible = a.vy === 0 && !a.travel
-  const lying = a.dead ? ramp(a.age, a.missing.head ? 0.88 : 0.23, a.missing.head ? 1.5 : 0.88) : m.crawl
+  const lying = a.dead
+    ? ramp(
+        a.age,
+        a.missing.head && !a.immediateCollapse ? 0.88 : 0.23,
+        a.missing.head && !a.immediateCollapse ? 1.5 : 0.88,
+      )
+    : m.crawl
   shade.scale.set((blood ? 1.49 : spit ? 1.34 : 1.02) + 0.46 * lying, 0.83 + 1.32 * lying, 1)
   shade.position.z = 0.125 * lying
   if (a.limp) m.bad = a.limbIntegrity.leftLeg < a.limbIntegrity.rightLeg ? 1 : -1
@@ -706,7 +779,28 @@ export function pose(a, dt, night = 0, player, space) {
       stride(a, l, m, length / a.rig.size, sprint, (blood ? 0.069 : spit ? 0.078 : 0) + brace * 0.064)
   }
   if (!dead && !a.crawler) travelPose(a)
+  if (a.clutch && !dead) {
+    const brace = a.clutch,
+      twist = a.twist
+    b.chest.rotation.x += 0.16 * brace - 0.3 * twist
+    b.chest.rotation.z += 0.13 * brace
+    b.chest.rotation.y -= 0.2 * twist
+    b.neck.rotation.x -= 0.21 * twist
+    b.head.rotation.y += 0.51 * twist
+    b.head.rotation.z -= 0.29 * twist
+    b.jaw.rotation.x += 0.2 * brace
+    for (const l of sides) {
+      l.upper.rotation.x -= (0.44 + 0.18 * l.s) * brace
+      l.fore.rotation.x -= 0.53 * brace
+    }
+  }
   const down = dead ? collapse(a, m, t) : 0
+  if (a.reaction) recoilPose(a, b, sides, dt)
+  if (a.snag) {
+    b.chest.rotation.x += 0.11 * a.snag
+    b.neck.rotation.x += 0.12 * a.snag
+    b.head.rotation.y -= 0.09 * a.snag
+  }
   m.settled = down >= 1
   for (const zone in a.wounds) {
     if (a.missing[zone] || a.limbIntegrity[zone] >= a.integrityBase[zone] * 0.3 || dead) continue

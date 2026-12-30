@@ -43,12 +43,7 @@ try {
   const press = (code) => page.keyboard.press(code)
   await page.goto(server.resolvedUrls.local[0])
   await page.waitForSelector('#play:enabled')
-  assert.deepEqual(
-    glbs.sort(),
-    [...Object.values(files), ...castNames]
-      .map((v) => v + '.glb')
-      .sort(),
-  )
+  assert.deepEqual(glbs.sort(), [...Object.values(files), ...castNames].map((v) => v + '.glb').sort())
   assert.equal(await page.title(), 'Kaos World')
   await shot('menu')
   await page.click('#play')
@@ -62,6 +57,25 @@ try {
   await page.waitForTimeout(650)
   await shot('start')
   assert.equal(await page.locator('#safeBadge').isVisible(), false)
+  if (!production) {
+    const intact = await page.evaluate(() =>
+      kaos.combat.model.arms.every((arm) => {
+        const { edge, pos } = arm.bridge
+        const { position, normal } = arm.kor.geometry.attributes
+        return (
+          edge.length > 12 &&
+          edge.every(
+            ({ j, cos, sin }, i) =>
+              normal.getX(j) * cos + normal.getY(j) * sin > 0 &&
+              pos.getX(i) === position.getX(j) &&
+              pos.getY(i) === position.getY(j) &&
+              pos.getZ(i) === position.getZ(j),
+          )
+        )
+      }),
+    )
+    assert.ok(intact, 'Kor wrist seam must stay closed with outward-facing normals')
+  }
   const start = production ? null : await page.evaluate(() => ({ ...kaos.p.spawn }))
   await press('Tab')
   await mode('inventory')
@@ -169,7 +183,7 @@ try {
   await page.evaluate(() => document.exitPointerLock())
   await mode('pause')
   assert.equal(await page.inputValue('#quality'), 'medium')
-  for (const id of ['#debugHealth', '#debugFlight']) {
+  for (const id of ['#debugHealth', '#debugFlight', '#debugBeast']) {
     await page.click(id)
     assert.match(await page.textContent(id), /AÇIK/)
     if (id === '#debugHealth') assert.equal(await page.textContent('#life'), '1000')
@@ -212,6 +226,7 @@ try {
     await page.mouse.up()
     await page.waitForFunction(() => kaos.combat.combo === 1 && !kaos.combat.attack)
     if (await page.evaluate(() => !kaos.combat.ai.corpses.length)) {
+      await page.waitForFunction(() => kaos.combat.ai.live[0].knock === 0)
       await page.evaluate(() => {
         const { p, combat: c } = kaos,
           a = c.ai.live[0]
@@ -220,10 +235,14 @@ try {
           d = Math.hypot(dx, dz)
         p.x = a.x - (1.38 * dx) / d
         p.z = a.z - (1.38 * dz) / d
-        p.yaw = Math.atan2(-dx, -dz)
-        p.pitch = -0.25
+        // The first impact displaces the target. Centre the follow-up on the
+        // current head pose, allowing the next frame to update the camera.
+        const head = a.rig.bones.head
+        const point = head.localToWorld(head.position.clone().set(0, 0.075, 0))
+        p.yaw = Math.atan2(p.x - point.x, p.z - point.z)
+        p.pitch = Math.atan2(point.y - p.y - p.eye, Math.hypot(point.x - p.x, point.z - p.z))
       })
-      await page.waitForFunction(() => kaos.combat.ai.live[0].knock === 0)
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
       await page.mouse.down()
       await page.mouse.up()
     }

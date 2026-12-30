@@ -23,6 +23,11 @@ const samples = {
   swing1: [670, 0.42, 0.19, 142, 59],
   swing2: [520, 0.54, 0.25, 175, 51],
   swing3: [430, 0.6, 0.32, 115, 34],
+  bodyThud: [296, 0.82, 0.24, 103, 31],
+  crunch: [940, 0.54, 0.23, 177, 39],
+  ironCrack: [3600, 0.77, 0.23, 750, 101],
+  pluck: [1540, 0.35, 0.111, 115, 268],
+  tear: [1080, 0.61, 0.214, 284, 68],
   blunt: [330, 0.86, 0.32, 124, 36],
   hard: [1800, 0.45, 0.12, 243, 65],
   splat: [610, 0.58, 0.38, 92, 33],
@@ -56,7 +61,7 @@ export function combatSound(engine, id) {
   const [freq, gain, d, pitch, end] = spec,
     c = engine.ctx
   const voice = ['reaper', 'walker', 'runner', 'spitter', 'swell', 'lord', 'plague'].includes(id)
-  const volume = voice ? 1 + state.night * 0.62 : 1
+  const volume = voice ? (1 + state.night * 0.62) * (1 + 0.21 * (engine.hearing || 0)) : 1
   const { f } = engine.noise(freq, gain * volume, d, voice ? 'bandpass' : 'lowpass')
   f.frequency.exponentialRampToValueAtTime(id === 'swell' ? 2400 : freq * 0.31, c.currentTime + d)
   engine.tone(pitch, end, d * 0.79, gain * (voice ? 0.41 : 0.21) * volume)
@@ -73,8 +78,8 @@ export function combatSound(engine, id) {
     wind.f.frequency.exponentialRampToValueAtTime(610, c.currentTime + 0.42)
   }
   if (id === 'shotgun') {
-    engine.noise(1180, 1.22, .5)
-    engine.noise(3650,.55,.113)
+    engine.noise(1180, 1.22, 0.5)
+    engine.noise(3650, 0.55, 0.113)
     engine.tone(94, 36, 0.88, 0.61)
     engine.tone(161, 61, 0.51, 0.23)
     // Low, delayed reflections decay after the initial crack.

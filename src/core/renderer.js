@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { VIEW_DISTANCE } from './config.js'
+import { VIEW_DISTANCE, ULTRA_LOW_DISTANCE } from './config.js'
 import { state } from './state.js'
 // Use sustained frame cost, not individual spikes. DOM overlays stay at native resolution.
 export function frameBudget(apply) {
@@ -60,7 +60,7 @@ export function createRenderer() {
   function adapt(dt, playing) {
     const base =
       state.quality === 'ultraLow'
-        ? 68
+        ? ULTRA_LOW_DISTANCE
         : state.quality === 'low'
           ? 105
           : state.quality === 'high'

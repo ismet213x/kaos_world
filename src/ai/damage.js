@@ -1,3 +1,4 @@
+import { impactProfile, bloodHeadDamage } from '../combat/impact.js'
 import { detachSkin } from './skins.js'
 import { V } from '../combat/queries.js'
 import { emit, state } from '../core/state.js'
@@ -136,6 +137,7 @@ export function knockOff(a, zone, vector, fx, heavy = false, distal = false) {
     emit('sound', 'break')
   }
   fx.fly(copy, velocity, cap ? 0.058 : head ? 0.12 : 0.095, cap ? 45 : Infinity, cap ? 'cap' : 'piece')
+  return copy
 }
 export function hit(a, zone, point, vector, weapon, fx, night, range, distal = false) {
   if (a.missing[zone]) return
@@ -155,16 +157,48 @@ export function hit(a, zone, point, vector, weapon, fx, night, range, distal = f
           ? 1.1
           : 1.2
       : multiplier(zone, gun, a.rig.vest)
-  const damage = weapon.damage * multiplierHit
+  const bloodHead = weapon.beast && fist && zone === 'head' && a.type === 'blood'
+  const damage = bloodHead ? bloodHeadDamage(a) : weapon.damage * multiplierHit
   if (!corpse) {
     a.health -= damage
-    impulse(a, zone, vector, weapon.force * 4.6)
+    if (bloodHead && a.health < 1e-6) a.health = 0
+    const physical = !gun && (fist || mace || weapon.id === 'machete' || weapon.id === 'pick')
+    const profile = physical && impactProfile(weapon, zone, a.health <= 0)
+    const winded = physical && zone === 'gut' && a.health > 0
+    const glancing = weapon.id === 'machete' && !profile.full && a.health > 0 && !winded
+    const force = winded ? 1.64 + profile.power * 1.18 : weapon.force
+    impulse(a, zone, vector, winded ? 1.05 : physical ? Math.min(6, force * 2.1) : force * 4.6)
     const motion = a.rig.motion
     motion.impactX = vector.x * Math.cos(a.yaw) - vector.z * Math.sin(a.yaw)
     motion.impactZ = vector.z * Math.cos(a.yaw) + vector.x * Math.sin(a.yaw)
-    motion.flinch = 1
+    motion.flinch = physical ? 0 : 1
+    a.reaction = null
+    a.faceHit = zone === 'head' && fist
+    if (physical) {
+      const side = zone.startsWith('left')
+        ? 1
+        : zone.startsWith('right')
+          ? -1
+          : Math.sign(motion.impactX) || a.side
+      const cheek = zone === 'head' ? a.rig.bones.head.worldToLocal(point.clone()).x : 0
+      a.reaction = {
+        age: 0,
+        zone,
+        side,
+        cheek,
+        x: motion.impactX,
+        z: motion.impactZ,
+        power: profile.power,
+        duration: glancing ? 0.31 : 0.45 + profile.power * 0.285,
+        mace,
+        beast: !!weapon.beast,
+      }
+      if (winded) a.action = null
+    }
     motion.power = heavy || weapon.id === 'pick' || mace || zone === 'head' ? 1 : 0.31
-    a.push.addScaledVector(vector, weapon.force)
+    // A light cut turns the torso more than it displaces the feet.
+    a.push.addScaledVector(vector, glancing ? force * 0.16 : force)
+    if (winded) a.push.clampLength(0, 3.1)
   }
   if (zone === 'sac' && !fist) {
     a.rig.sac.visible = false
@@ -198,7 +232,17 @@ export function hit(a, zone, point, vector, weapon, fx, night, range, distal = f
       else if (fraction === 1 && !corpse && !brute) left = Math.max(1, left)
       a.limbIntegrity[zone] = Math.max(0, left)
       if (zone.endsWith('Leg') && left < base * 0.65) a.limp = true
-      if (left <= 0 && state.gore) knockOff(a, zone, vector, fx, heavy || mace, distal)
+      if (
+        left <= 0 &&
+        state.gore &&
+        !(
+          zone === 'head' &&
+          (mace || weapon.id === 'machete') &&
+          !corpse &&
+          (a.health > 0 || weapon.heldStrike)
+        )
+      )
+        knockOff(a, zone, vector, fx, heavy || mace, distal)
       else if (left < base * 0.6) {
         const limb = a.rig.bones[limbRoot[zone]]
         if (!a.wounds[zone]) {
@@ -228,6 +272,16 @@ export function hit(a, zone, point, vector, weapon, fx, night, range, distal = f
       }
     }
   }
+  if (weapon.beast && !corpse) {
+    a.roar = 0
+    a.action = null
+    if (zone === 'head' && a.health <= 0 && state.gore) {
+      a.immediateCollapse = true
+      const head = knockOff(a, zone, vector, fx, true)
+      if (weapon.grab) a.tornHead = head
+      fx.puff(point, 0x76151a, 19, new V(0, 1.84, 0), 0.018, 0.43, 10, 'drop')
+    } else if (zone.endsWith('Arm') && state.gore) knockOff(a, zone, vector, fx, true)
+  }
   if (zone === 'head' && a.rig.cap && !a.missing.head) knockOff(a, 'cap', vector, fx)
   if (corpse) return 0
   if (
@@ -250,21 +304,29 @@ export function hit(a, zone, point, vector, weapon, fx, night, range, distal = f
     a.knock = 0.76
   }
   // Knockback is a standing stagger. Preserve real jump velocity and horizontal push.
+  if (a.reaction && zone === 'gut' && a.health > 0) {
+    a.knock = 0
+    a.stun = 0.115
+    a.cool = Math.max(a.cool, a.reaction.duration)
+  }
   if (a.knock) a.stun = Math.max(a.stun, a.knock)
   a.aggro = 8
-  emit(
-    'sound',
-    weapon.id === 'bow'
-      ? 'arrowHit'
-      : fist
-        ? 'blunt'
-        : zone === 'head'
-          ? 'critical'
-          : weapon.id === 'machete'
-            ? 'slice'
-            : 'impact',
-  )
-  if (fist && (heavy || zone === 'head')) emit('sound', 'critical')
+  if (!gun && !corpse && a.reaction) {
+    const info = impactProfile(weapon, zone, a.health <= 0)
+    emit('sound', info.sound)
+    if (weapon.beast || mace) emit('sound', 'crunch')
+    if (fist && zone === 'head')
+      fx.puff(
+        point,
+        state.gore ? 0x781922 : 0xa9a6a1,
+        8,
+        vector.clone().multiplyScalar(1.35),
+        0.012,
+        0.29,
+        7,
+        'drop',
+      )
+  } else emit('sound', weapon.id === 'bow' ? 'arrowHit' : zone === 'head' ? 'critical' : 'impact')
   if (a.health <= 0) {
     a.roar = 0
     a.dead = true
@@ -273,7 +335,8 @@ export function hit(a, zone, point, vector, weapon, fx, night, range, distal = f
     a.action = null
     a.speed = 0
     a.push.multiplyScalar(1.48)
-    if (a.type === 'runner') a.push.addScaledVector(new V(Math.sin(a.yaw), 0, Math.cos(a.yaw)), 3)
+    if (a.type === 'runner' && !weapon.beast)
+      a.push.addScaledVector(new V(Math.sin(a.yaw), 0, Math.cos(a.yaw)), 3)
     if (a.type === 'spitter' && !a.missing.sac && !a.missing.head) {
       a.rig.sac.visible = false
       const at = a.rig.pouch.getWorldPosition(new V())

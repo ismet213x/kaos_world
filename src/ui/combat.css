@@ -1,3 +1,30 @@
+#beastShade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 71% 71% at 50% 49%, transparent 46%, rgb(141 8 10 / 10%) 75%, rgb(105 0 4 / 28%)),
+    radial-gradient(ellipse 74% 74% at center, transparent 58%, rgb(20 0 2 / 38%));
+  opacity: 0;
+  transition: opacity .46s ease;
+}
+#beastShade:has(+ #rage.active) {opacity: 1}
+#rage {
+  position:absolute;
+  left:50%;
+  bottom:4.3vh;
+  transform:translateX(-50%);
+  width:clamp(144px,20vw,315px);
+  color:#ffdfc1;
+  text-align:center;
+  text-shadow:0 2px 4px #000,0 1px 7px #000;
+  letter-spacing:.12em;
+  font-size:clamp(13px,1.6vh,20px);
+}
+#rage span {display:block; margin-top:6px; height:7px; background:#120d0cbb; transform:skewX(-21deg); box-shadow:0 1px 4px #0008;}
+#rage i {display:block; height:100%; background:linear-gradient(90deg,#942123,#fb653a); transform-origin:left}
+#rage.ready i, #rage.active i {box-shadow:0 0 11px #ed311b; background:#ff492e}
+#rage.active ~ #belt #slots {opacity:.29}
 #belt {
   position: absolute;
   right: 2.9vw;

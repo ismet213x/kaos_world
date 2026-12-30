@@ -132,8 +132,13 @@ export function surface(kind) {
           const crease =
             Math.exp(-sq((v - 0.32 - 0.021 * cloud) / 0.019)) +
             0.7 * Math.exp(-sq((v - 0.375 - 0.03 * cloud) / 0.009))
-          l -= crease * 49 + 24 * (1 - v)
-          h -= crease * 45
+          const palm = Math.exp(-sq((u - .18) / .24))
+          const fold = palm * (
+            Math.exp(-sq((v - .103 - .064 * Math.cos(8*u) + cloud*.012)/.009)) +
+            .74 * Math.exp(-sq((v - .21 + .24 * (u-.16) + cloud*.016)/.006))
+          )
+          l -= crease * 36 + fold * 32 + 13 * (1 - v)
+          h -= crease * 32 + fold * 36
         }
       }
       const m = (1 - gloss + cloud * 0.066 + fine * 0.026) * 255

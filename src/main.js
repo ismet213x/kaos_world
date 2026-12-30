@@ -1,4 +1,6 @@
-import { loadCast } from './encounters/cast.js'
+import { frameGrab } from './combat/beast.js'
+import { prepareHands } from './combat/kor.js'
+import { loadCast, korSource } from './encounters/cast.js'
 import './encounters/encounters.css'
 import { release } from './parkour/hang.js'
 import './ui/style.css'
@@ -27,7 +29,7 @@ async function init() {
     import('./encounters/rescue.js'),
     import('./world/region.js'),
     document.fonts.ready,
-    loadCast(),
+    loadCast().then(() => prepareHands(korSource())),
     loadAssets((f) => el('play').style.setProperty('--progress', f * 100 + '%')),
   ])
   const world = region(scene),
@@ -86,7 +88,16 @@ async function init() {
     if (flying) p.toggleFlight()
     snapshot()
     if (rescued) {
+      combat.cancel()
+      if(combat.permanentBeast)combat.setBeastCheat(true)
+      else {
+        combat.rage=combat.beastTime=combat.beastIntro=0
+        p.beast=false
+        p.dizzy=0
+        combat.syncWeapon()
+      }
       combat.ai.reset()
+      combat.contacts.clear()
       combat.arrows.clear()
       combat.fx.clear()
       combat.model.reset()
@@ -190,6 +201,8 @@ async function init() {
         camera.position.y += impact * 0.48 * Math.sin(jitter)
         const punch = combat.attack?.punch ? combat.attack : null
         const kick = punch ? punch.drive * (punch.combo % 2 ? 1 : -1) : 0
+        const stagger=Math.sin(Math.PI*(p.dizzy||0)/1.65)
+        camera.position.y-=stagger*stagger*.41
         const dip = combat.search ? 0.032 * Math.sin((Math.PI * combat.search) / 1.2) : 0
         // Keep impact feedback around the sight line so it cannot steer the mouse.
         camera.rotation.set(
@@ -198,16 +211,17 @@ async function init() {
             (p.mantle?.bar?.action ? 0.127 * Math.sin((Math.PI * p.mantle.t) / p.mantle.time) : 0) -
             roll * 0.44 +
             combat.recoil * (combat.shotgun ? 0.053 : 0.028) -
-            dip +
+            dip - stagger*stagger*.85 +
             Math.abs(kick) * 0.009,
           p.yaw + kick * 0.009,
-          sway * 0.28 +
+          stagger*.105*Math.sin(6*(p.dizzy||0)) + sway * 0.28 +
             (combat.attack && !punch
               ? 0.035 *
                 Math.sin((2 * Math.PI * combat.attack.t) / combat.attack.duration) *
                 (combat.attack.combo === 1 ? -1 : 1)
               : 0) +
             kick * (punch?.combo >= 2 ? 0.044 : 0.022) +
+            (punch?.beast ? (punch.combo%2?1:-1)*(-0.039 * punch.coil + 0.026 * punch.drive) : 0) +
             roll * 0.31 -
             p.slide * 0.115 +
             jump * 0.019 +
@@ -230,12 +244,17 @@ async function init() {
           combatHUD(combat)
         }
       }
+      if (state.mode==='play') frameGrab(combat,camera)
       camera.updateProjectionMatrix()
       if (state.mode === 'play') world.rebound(dt)
       world.cull(camera.position.x, camera.position.z, camera)
       const d = atmosphere(dt, p)
-      audio.tick(d, dt)
+      audio.tick(d, dt, combat)
       if (state.mode !== 'menu') combat.ai.draw()
+      if(state.mode!=='menu') {
+        camera.updateMatrixWorld()
+        combat.prepareView(state.mode==='play'?dt:0,view)
+      }
       renderer.render(scene, camera)
       if (state.mode !== 'menu') combat.draw(state.mode === 'play' ? dt : 0, view)
       if (first) {

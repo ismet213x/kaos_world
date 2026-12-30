@@ -153,7 +153,14 @@ export function skinHit(a, instance, origin, direction, limit) {
       ray.far = h.distance
       const id = partition(mesh.geometry).faces[h.faceIndex]
       const zone = zones[id > 6 ? id - 5 : id]
-      best = { actor: a, point: h.point, distance: h.distance, zone, distal: id > 6 }
+      const indices = mesh.geometry.index,
+        i = h.faceIndex * 3
+      mesh.getVertexPosition(indices.getX(i), a0)
+      mesh.getVertexPosition(indices.getX(i + 1), a1)
+      mesh.getVertexPosition(indices.getX(i + 2), a2)
+      const normal = T.Triangle.getNormal(a0, a1, a2, new T.Vector3())
+      if (normal.dot(direction) > 0) normal.negate()
+      best = { actor: a, point: h.point, normal, distance: h.distance, zone, distal: id > 6 }
     }
   }
   return best

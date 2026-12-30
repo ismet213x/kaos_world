@@ -1,6 +1,7 @@
+import { impactDirection, punchReach } from './impact.js'
 import { clamp, mix, smooth } from '../core/config.js'
 import { emit } from '../core/state.js'
-import { V, trace } from './queries.js'
+import { trace } from './queries.js'
 export const punches = [
   ['Sol Direkt', 0.06, 0.07, 0.21, 12, 3, 1.45, 1.18, 0.025],
   ['Sağ Çapraz', 0.09, 0.08, 0.25, 17, 5, 1.57, 2.4, 0.03],
@@ -81,17 +82,15 @@ export function punchTick(c, dt) {
   const ret = (a.retract = clamp((t - w.extend) / (a.wall ? 0.115 : w.recover)))
   a.coil = 1 - smooth(arc)
   a.drive = (1 - (1 - arc) ** 3) * (1 - smooth(ret)) * (1 + 0.045 * Math.sin(ret * 9))
-  const hook = a.combo >= 2,
-    side = a.combo % 2 ? 1 : -1
-  if (!a.hit && arc >= 1 && t - w.extend <= 0.05) {
+  if (!a.sampled && arc >= 1) {
+    a.sampled = true
     const origin = c.origin(),
       dir = c.direction()
-    const right = new V(Math.cos(c.p.yaw), 0, -Math.sin(c.p.yaw))
     const wall = trace(c.space, origin, dir, w.reach)
     const h = c.ai.closest(origin, dir, wall.distance, false, 0, null, true)
     if (h) {
       a.hit = true
-      c.confirmHit(h, w, dir.addScaledVector(right, -side * (hook ? 0.92 : 0.15)).normalize())
+      c.confirmHit(h, w, impactDirection(dir, w, a.combo))
     } else if (wall.material && arc > 0.83) {
       a.hit = a.wall = true
       c.fx.puff(wall.point, 0x948878, 6, dir.negate(), 0.023, 0.22)
@@ -125,9 +124,9 @@ export function guardPose(arm, vm, p, c, step) {
   let y =
     -0.128 - 0.018 * i + 0.005 * breath - 0.04 * crouch + vm.sway.y * 0.49 + 0.008 * Math.sin(p.walk * 2)
   let z = -0.44 + 0.039 * i + 0.006 * breath + 0.03 * crouch
-  let pitch = 0.16,
-    yaw = s * 0.095,
-    roll = s * (0.42 + 0.05 * idle)
+  let pitch = 0.8 + i * 0.045,
+    yaw = s * (0.39 + 0.04 * i),
+    roll = s * (2.15 + 0.04 * idle + 0.07 * i)
   x += s * (run * 0.03 + pump * 0.072) + tired * 0.003 * Math.sin(t * 41)
   y -= vm.drop * 0.19 * (1 - reach)
   y +=
@@ -137,13 +136,16 @@ export function guardPose(arm, vm, p, c, step) {
     tired * (-0.062 + 0.004 * Math.sin(t * 46)) -
     0.38 * drop +
     0.018 * Math.sin(drop * 6)
-  y += air * 0.057 - (p.flying ? 0 : 0.014 * clamp(vm.airVelocity, -3, 6)) - vm.land
-  z -= pump * 0.086 + air * 0.035
-  x += s * 0.065 * air
+  const rise = clamp(vm.airVelocity / 6, -1, 1) * air
+  y += air * (0.034 + 0.013 * s) - rise * 0.036 - vm.land
+  z -= pump * 0.086 + air * (0.038 - 0.016 * s)
+  x += s * 0.035 * air
   y = mix(y, 0.028 + ladder * 0.103, reach)
   z = mix(z, -0.49 + ladder * 0.061, reach)
   x = mix(x, s * 0.169, reach)
-  pitch -= reach * 1.25 + air * 0.35
+  pitch += air * 0.14 - rise * 0.048 - reach * 1.25
+  roll += air * s * 0.058
+  yaw -= s * air * 0.05
   roll += pump * 0.35 + reach * s * 0.39
   // Keep the wrists in front of the cheeks with a clear view down the middle.
   const guard = block * (1 - reach)
@@ -152,8 +154,8 @@ export function guardPose(arm, vm, p, c, step) {
   z = mix(z, -0.288 + 0.009 * i, guard)
   pitch = mix(pitch, 0.51, guard)
   yaw = mix(yaw, s * 0.09, guard)
-  roll = mix(roll, s * 0.45, guard)
-  if (a) {
+  roll = mix(roll, s * 1.86, guard)
+  if (a && !a.beast) {
     const hit = a.combo % 2 === i,
       hook = a.combo >= 2
     const force = a.drive,
@@ -169,19 +171,15 @@ export function guardPose(arm, vm, p, c, step) {
           : 0.009 * s,
         force,
       )
-      y = mix(y, -0.038, force)
-      z = mix(
-        z,
-        (hook ? -0.601 : -0.666) + (a.contact ? 0.054 : -0.028) * Math.sin(Math.PI * clamp(a.retract * 3)),
-        force,
-      )
-      // Rotate the back of the glove upwards and lead with the first two knuckles.
-      pitch = mix(pitch, -0.1, force)
+      y = mix(y, -0.028, force)
+      z = mix(z, (hook ? -0.607 : -0.657) - punchReach(a), force)
+      // Rotate the back of the hand upwards and lead with the first two knuckles.
+      pitch = mix(pitch, 0.44, force)
       yaw = mix(yaw, s * (hook ? 0.92 : 0.34), force)
-      roll = mix(roll, s * (hook ? 1.11 : 1.52), force)
+      roll = mix(roll, s * (hook ? 1.94 : 1.65), force)
     } else {
       y += 0.086 * (wind + force)
-      roll -= s * 0.29 * force
+      roll += s * 0.08 * force
       x -= s * 0.049 * (wind + force)
       z += force * 0.04
     }
@@ -194,7 +192,7 @@ export function guardPose(arm, vm, p, c, step) {
   }
   arm.hand.position.set(x, y, z)
   arm.hand.rotation.set(pitch, yaw, roll, 'YXZ')
-  const open = clamp(run * 0.45 + air * 0.47 + reach + drop * 0.46)
+  const open = clamp(run * 0.12 + air * (0.118 - 0.043 * rise) + reach + drop * 0.22) * (a ? 0 : 1)
   for (let j = 0; j < 4; j++) {
     arm.digits[j].rotation.y = s * (open * (1.15 + 0.08 * j) - 0.08 - idle * 0.05)
     arm.digits[j].children[0].rotation.y = s * (0.84 + j * 0.043) * (1 - open)

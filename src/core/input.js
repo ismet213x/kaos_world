@@ -58,16 +58,19 @@ export class MouseLook {
 export class Input {
   look = new MouseLook()
   attackRelease = 0
+  attackTaps = 0
   held = new Set()
   pressed = new Set()
   down(k) {
     return this.held.has(k)
   }
   take(k) {
+    if (k === 'Attack') this.attackTaps = 0
     return this.pressed.delete(k)
   }
   clear() {
     this.look.reset(performance.now())
+    this.attackTaps = 0
     this.pressed.clear()
     this.held.clear()
   }
@@ -77,6 +80,7 @@ export class Input {
       if (!playing()) return
       const k = e.button === 0 ? 'Attack' : e.button === 2 ? 'Block' : null
       if (k) {
+        if (k === 'Attack' && !this.held.has(k)) this.attackTaps = Math.min(3, this.attackTaps + 1)
         this.held.add(k)
         this.pressed.add(k)
       }

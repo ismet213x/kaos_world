@@ -101,13 +101,22 @@ try {
       await page.mouse.down({ button: 'right' })
       await page.waitForFunction(() => kaos.combat.drawAmount === 1)
       await page.evaluate(() => {
-        kaos.p.yaw = 0
-        kaos.p.pitch = -0.045
+        // Aim at the posed torso, including gravity over the seven metre flight.
+        // The stationary walker may lean to either side of its spawn point.
+        kaos.input.look.reset(performance.now())
+        const origin = kaos.combat.origin()
+        const delta = target.rig.bones.chest.getWorldPosition(origin.clone()).sub(origin)
+        const distance = Math.hypot(delta.x, delta.z)
+        kaos.p.yaw = Math.atan2(-delta.x, -delta.z)
+        kaos.p.pitch = Math.atan2(delta.y + 4.905 * (distance / 65) ** 2, distance)
       })
       await shot('aim')
       await page.mouse.up({ button: 'right' })
       await page.waitForFunction(() => kaos.combat.inventory.count('arrow') === 149)
-      await page.waitForTimeout(600)
+      await page.waitForFunction(() => {
+        const arrow = kaos.combat.arrows.list[0]
+        return arrow && (arrow.anchor || arrow.stuck || arrow.range >= 9)
+      })
       const hit = await page.evaluate(() => ({
         target: target.health,
         max: target.max,
@@ -141,7 +150,7 @@ try {
       })
       await page.mouse.down({ button: 'right' })
       await page.waitForFunction(() => kaos.view.camera.fov < 60)
-      assert.equal(await page.evaluate(() => kaos.view.camera.far), 68)
+      assert.equal(await page.evaluate(() => kaos.view.camera.far), 60)
       await shot('sights')
       await page.evaluate(async () => {
         const { spawn } = await import('/src/ai/population.js')

@@ -428,6 +428,11 @@ progress::-webkit-progress-value {
 #pause .panel > label {
   padding-block: clamp(5px, 1.6vh, 14px);
 }
+@media (max-height: 820px) {
+  #pause .panel {gap: .75vh}
+  #pause .panel > button, #pause .panel > label {padding-block: .91vh;font-size:clamp(15px,2.55vh,20px)}
+  #pause h2 {margin-bottom:.6vh}
+}
 #prompt {
   position: absolute;
   left: 50%;

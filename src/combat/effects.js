@@ -1,7 +1,7 @@
 import { V, clearAt, floorAt, trace } from './queries.js'
 import { part, joint, bottom } from '../ai/shapes.js'
-import { emit } from '../core/state.js'
-import { random } from '../core/config.js'
+import { emit, state } from '../core/state.js'
+import { random, smooth } from '../core/config.js'
 const rng = random(960)
 const next = new V(),
   axis = new V(),
@@ -115,9 +115,18 @@ export class Effects {
       rest: false,
     })
   }
+  releaseCarry() {
+    for (const part of this.pieces)
+      if (part.carried) {
+        part.carried = false
+        part.v.set(0, -1, 0)
+      }
+  }
   puff(p, color, n = 6, impulse = new V(), size = 0.044, life = 0.35, gravity = 8, shape) {
+    const low = state.quality === 'ultraLow' ? 0.36 : state.quality === 'low' ? 0.59 : 1
+    n = Math.ceil(n * low)
     for (let j = 0; j < n; j++) {
-      if (this.particles.length >= 280) this.retire(this.particles.shift())
+      while (this.particles.length >= Math.round(280 * low)) this.retire(this.particles.shift())
       const reused = this.spare.pop(),
         root = reused?.root || joint(null),
         s = (rng() + 0.45) * size
@@ -219,6 +228,27 @@ export class Effects {
     while (this.marks.length && this.marks[0].age >= 150) this.marks.shift()
     for (const a of this.pieces) {
       a.age += dt
+      if (a.carried) {
+        const p = this.player,
+          x = Math.sin(p.yaw),
+          z = Math.cos(p.yaw)
+        const pull = smooth(a.age / 0.13),
+          drop = smooth((a.age - 0.126) / 0.075)
+        const reach = 0.84 * Math.cos(p.pitch) + 0.08 * drop
+        const side = 0.216 + 0.08 * drop
+        next.set(
+          p.x - reach * x + side * z,
+          p.y + p.eye - 0.105 + 0.84 * Math.sin(p.pitch) + 0.18 * Math.sin(pull * Math.PI) - 0.181 * drop,
+          p.z - reach * z - side * x,
+        )
+        a.root.position.lerpVectors(a.carryOrigin, next, pull)
+        a.root.rotation.set(-0.19 * pull + 0.27 * drop, 0.36 * pull, -0.23 * pull + 0.24 * drop)
+        if (a.age >= 0.18 || !p.beast) {
+          a.carried = false
+          a.v.set(2 * z - 3 * x, -3.6, -2 * x - 3 * z)
+        }
+        continue
+      }
       if (a.rest) continue
       const p = a.root.position,
         r = a.radius,

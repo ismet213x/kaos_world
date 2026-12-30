@@ -25,6 +25,7 @@ function setup() {
     height: 1.78,
     vx: 0,
     vz: 0,
+    maxStamina: 140,
     stamina: 100,
     health: 100,
   }
@@ -51,6 +52,317 @@ function setup() {
   }
   return { p, c, space, run, held, add }
 }
+test('beast charge counts each victim once, respects the cap, locks slots and ends after 45 seconds', () => {
+  const { p, c, add, run } = setup()
+  const weapon = c.active
+  const kill = (a) =>
+    c.ai.strike({ actor: a, zone: 'torso', point: eyes(a, 1), distance: 1.5 }, new V(0, 0, -1), {
+      ...arsenal[3],
+      damage: 5000,
+    })
+  const walker = add()
+  kill(walker)
+  kill(walker)
+  assert.equal(c.rage, 1)
+  kill(add('blood'))
+  assert.equal(c.rage, 6)
+  run(dt, 'KeyB')
+  assert.ok(!p.beast)
+  for (let i = 0; i < 9; i++) kill(add('blood'))
+  assert.equal(c.rage, 50)
+  c.ai.reset()
+  c.ai.spawnTimer = 1e6
+  run(dt, 'KeyB')
+  assert.equal(c.slot, 4)
+  run(1, 'Digit4', 'Attack')
+  assert.equal(c.slot, 4)
+  assert.equal(p.stamina, 140)
+  run(43.96)
+  assert.ok(p.beast)
+  run(0.1)
+  assert.ok(!p.beast && p.dizzy > 1)
+  assert.equal(c.rage, 0)
+  assert.equal(p.stamina, 0)
+  assert.equal(c.active, weapon)
+})
+test('beast cheat survives reset, forbids equipment and ends on toggle', () => {
+  const { p, c, run } = setup()
+  c.setBeastCheat(true)
+  c.reset()
+  c.ai.spawnTimer = 1e6
+  c.inventory.add(item('pistol'))
+  c.syncWeapon()
+  run(46)
+  assert.ok(p.beast && c.slot === 4 && c.beastTime === 45)
+  c.setBeastCheat(false)
+  assert.ok(!p.beast && c.slot === 3)
+})
+test('beast strikes wind standing targets, disarm and remove only the targeted head', () => {
+  for (const zone of ['gut', 'leftArm', 'head', 'grab']) {
+    const { p, c, run, add } = setup()
+    const a = add()
+    c.setBeastCheat(true)
+    if (zone === 'grab') {
+      const point = a.rig.bones.head.localToWorld(new V(0, 0.07, 0))
+      const d = point.clone().sub(eyes(p))
+      p.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z))
+      p.yaw = Math.atan2(-d.x, -d.z)
+      run(0.85, 'Block')
+      assert.ok(a.dead && a.missing.head && c.fx.pieces.length)
+      run(2)
+      assert.ok(c.fx.pieces[0].rest)
+    } else {
+      c.ai.strike({ actor: a, zone, point: eyes(a, 1), distance: 1.6 }, new V(0, 0, -1), {
+        id: 'fists',
+        beast: true,
+        heavy: true,
+        index: 0,
+        force: 19,
+        damage: zone === 'head' ? 1600 : 65,
+      })
+      if (zone === 'gut') {
+        run(0.2)
+        assert.ok(!a.dead && a.reaction.zone === 'gut' && a.z < -1.65 && a.rig.bones.pelvis.position.y > 0.6)
+        run(0.8)
+        assert.ok(!a.reaction && a.rig.bones.pelvis.position.y > 0.6)
+      } else if (zone === 'head') assert.ok(a.dead && a.faceHit && a.missing.head)
+      else assert.ok(a.missing.leftArm && !a.dead)
+    }
+  }
+})
+test('beast swings alternate fists, hit at the apex and keep the guard back', () => {
+  const { p, c, run } = setup()
+  c.setBeastCheat(true)
+  Object.assign(p, { ground: true, vy: 0, walk: 0 })
+  const frame = () => c.model.update(dt, p, c, 0, {})
+  for (let i = 0; i < 140; i++) {
+    run(dt)
+    frame()
+  }
+  const [right, left] = c.model.arms
+  for (let index = 0; index < 4; index++) {
+    const hitter = index % 2 ? right : left,
+      guard = index % 2 ? left : right
+    const rest = hitter.hand.position.z
+    run(dt, 'Attack')
+    const a = c.attack
+    assert.equal(a.combo, index)
+    assert.ok(a.wind >= 0.23 && a.impact >= 0.38)
+    let minZ = 0
+    while (c.attack && a.t < 1.2) {
+      frame()
+      minZ = Math.min(minZ, guard.hand.position.z)
+      if (Math.abs(a.t - a.wind) < dt) assert.ok(hitter.hand.position.z > rest + 0.035)
+      if (Math.abs(a.t - a.impact) < dt) {
+        assert.ok(Math.abs(hitter.hand.position.x) < 0.03)
+        assert.ok(hitter.hand.position.z < -0.65)
+      }
+      run(dt)
+    }
+    assert.ok(minZ > -0.5)
+    assert.equal(c.attack, null)
+  }
+})
+test('head punch waits for contact, preserves head proportions, and a lost grab cannot kill', () => {
+  for (const grab of [false, true]) {
+    const { p, c, run, add } = setup()
+    const a = add()
+    a.stun = 3
+    c.setBeastCheat(true)
+    const aimHead = () => {
+      const d = a.rig.bones.head.localToWorld(new V(0, 0.075, 0)).sub(eyes(p))
+      p.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z))
+      p.yaw = Math.atan2(-d.x, -d.z)
+    }
+    const scale = a.rig.bones.head.scale.clone()
+    aimHead()
+    run(0.39, grab ? 'Block' : 'Attack')
+    assert.ok(!a.dead && a.health === a.max)
+    if (grab) {
+      assert.ok(a.clutch > 0.7)
+      p.yaw += Math.PI
+      run(1)
+      assert.ok(!a.dead && !a.missing.head && !a.clutch && !a.twist)
+    } else {
+      aimHead()
+      run(0.22)
+      assert.ok(a.dead && a.faceHit && a.missing.head)
+      assert.ok(a.rig.bones.head.scale.equals(scale))
+      run(1)
+      assert.ok(a.rig.bones.head.scale.equals(scale))
+    }
+  }
+})
+test('both fists stay aligned through takeoff, descent and landing', () => {
+  const { p, c } = setup()
+  const v = c.model
+  Object.assign(p, { walk: 0, sprint: false })
+  c.slot = 4
+  for (const beast of [false, true]) {
+    p.beast = beast
+    for (let i = 0; i < 155; i++) {
+      p.ground = i < 40 || i >= 125
+      p.vy = p.ground ? 0 : 7 - (i - 40) / 6
+      v.update(dt, p, c, 0, {})
+      for (const arm of v.arms) {
+        const fore = new V(0, 1, 0).applyQuaternion(arm.fore.quaternion)
+        const hand = new V(0, 0, -1).applyQuaternion(arm.hand.quaternion)
+        assert.ok(fore.angleTo(hand) < 0.31)
+        if (i >= 65 && i < 125) assert.ok(fore.angleTo(hand) < 0.18)
+      }
+    }
+  }
+})
+test('only the apex can acquire a new target', () => {
+  for (const weapon of [0, 2, 4]) {
+    const { c, run, add } = setup()
+    c.slot = weapon
+    run(weapon === 4 ? 0.15 : weapon === 2 ? 0.152 : 0.14, 'Attack')
+    assert.ok(c.attack.sampled)
+    const a = add()
+    run(0.14)
+    assert.equal(a.health, a.max)
+  }
+})
+
+test('body blows leave every living target on its feet and fold the abdomen before recovery', () => {
+  for (const w of [
+    arsenal[0],
+    arsenal[2],
+    { id: 'fists', index: 1, damage: 16, force: 3 },
+    { id: 'fists', index: 2, damage: 68, force: 19, heavy: true, beast: true },
+  ]) {
+    const { c, run, add } = setup()
+    const a = add('blood')
+    const start = a.rig.bones.lowerSpine.rotation.x
+    c.ai.strike({ actor: a, point: eyes(a, 1), zone: 'gut', distance: 1.4 }, new V(-0.69, 0, -0.72), w)
+    let fold = 0
+    for (let j = 0; j < 108; j++) {
+      run(dt)
+      fold = Math.max(fold, a.rig.bones.lowerSpine.rotation.x - start)
+      assert.ok(a.rig.bones.pelvis.position.y > 0.52 && !a.dead && !a.crawler)
+    }
+    assert.ok(fold > 0.135, w.id + ' fold ' + fold)
+    assert.equal(a.reaction, null)
+  }
+})
+
+function anchored(slot, full = false, lethal = false) {
+  const ctx = setup()
+  const { p, c, add } = ctx
+  c.slot = slot
+  const a = add(lethal ? 'walker' : 'blood')
+  a.stun = 3
+  if (lethal) a.health = 1
+  const w = { ...arsenal[slot], heavy: full }
+  const point = a.rig.bones.head.localToWorld(new V(0, 0.07, 0.09))
+  const dir = point.clone().sub(eyes(p)).normalize()
+  p.yaw = Math.atan2(-dir.x, -dir.z)
+  p.pitch = Math.asin(dir.y)
+  c.startAttack(w)
+  c.attack.t = 0.15
+  c.attack.sampled = true
+  c.confirmHit({ actor: a, point, zone: 'head', distance: 1.5 }, w, dir)
+  return { ...ctx, a, point }
+}
+
+test('two tiers use real-size removable clones and respect the blade edge and spike depth', () => {
+  for (const slot of [0, 2])
+    for (const method of ['quick', 'charged', 'kill']) {
+      const { c, run, a, point } = anchored(slot, method === 'charged', method === 'kill')
+      const s = c.contacts.latch
+      assert.ok(s)
+      const full = method !== 'quick'
+      assert.equal(s.full, full)
+      assert.ok(s.node.position.distanceTo(point) < 0.0001)
+      assert.notEqual(s.art, s.model.group)
+      assert.equal(s.model.group.visible, false)
+      const length = new T.Box3().setFromObject(s.art, true).getSize(new V()).length()
+      assert.ok(length < 1.14 && length > 0.59)
+      const depth = s.tip + s.art.position.y
+      const bounds = slot === 0 ? (full ? [0.18, 0.28] : [0.075, 0.129]) : full ? [0.03, 0.06] : [0.01, 0.03]
+      assert.ok(depth >= bounds[0] && depth <= bounds[1])
+      run(s.timing.end - 0.035)
+      assert.equal(c.contacts.latch, s)
+      assert.ok(s.draw > 0)
+      run(0.05)
+      assert.ok(!s.node.parent && !s.art.parent && !c.contacts.latch && s.model.group.visible)
+      assert.equal(a.dead, method === 'kill')
+      if (a.dead) assert.ok(a.missing.head)
+    }
+})
+test('on interruption no world weapon, hidden viewmodel or stale target survives', () => {
+  for (const slot of [0, 2])
+    for (const event of ['despawn', 'camera', 'switch', 'flight', 'death', 'target', 'timeout', 'reset']) {
+      const { a, p, c } = anchored(slot, true)
+      const s = c.contacts.latch
+      if (event === 'despawn') c.ai.live.length = 0
+      if (event === 'camera') p.yaw += 2
+      if (event === 'switch') c.switchTo(3)
+      if (event === 'flight') p.flying = true
+      if (event === 'death') p.health = 0
+      if (event === 'target') a.dead = true
+      if (event === 'timeout') s.age = s.timing.limit
+      if (event === 'reset') c.reset()
+      c.tick(dt)
+      assert.ok(!s.node.parent && !s.art.parent && s.model.group.visible && !c.contacts.latch, event)
+    }
+})
+test('wounds are frugal on low settings, pinned to the hit and reset on reuse', () => {
+  const { a, c } = anchored(0)
+  const previous = state.quality
+  try {
+    state.quality = 'ultraLow'
+    c.contacts.end()
+    for (let j = 0; j < 25; j++) {
+      const point = a.rig.bones.chest.localToWorld(new V(0.024, 0.08, 0.17))
+      c.contacts.mark({ actor: a, point, zone: 'torso' }, new V(0, 0, -1), { type: 'bruise', power: 0.87 }, 0)
+      assert.ok(c.contacts.marks.at(-1).node.position.distanceTo(point) < 0.005)
+    }
+    assert.equal(c.contacts.marks.length, 8)
+    c.ai.live.length = 0
+    c.contacts.tick(c, dt)
+    assert.equal(c.contacts.marks.length, 0)
+  } finally {
+    state.quality = previous
+  }
+})
+test('grab rejects distant and occluded targets and releases the world hands on interruption', () => {
+  for (const event of ['range', 'wall', 'flight', 'despawn', 'kill', 'cancel']) {
+    const { c, add, p, space, run } = setup()
+    const a = add('walker', event === 'range' ? -2.25 : -1.48)
+    a.stun = 5
+    const d = a.rig.bones.head.localToWorld(new V(0, 0.075, 0)).sub(eyes(p))
+    p.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z))
+    p.yaw = Math.atan2(-d.x, -d.z)
+    c.setBeastCheat(true)
+    if (event === 'wall') space.box(0, 10, -0.66, 1, 2, 0.1, 'wall')
+    run(0.19, 'Block')
+    if (event === 'range' || event === 'wall') assert.ok(c.attack.whiff)
+    else {
+      assert.ok(c.attack.grab)
+      const cam = new T.PerspectiveCamera(72, 1, 0.05, 100),
+        world = new T.Scene()
+      cam.position.copy(eyes(p))
+      cam.rotation.set(p.pitch, p.yaw, 0, 'YXZ')
+      cam.updateMatrixWorld()
+      Object.assign(p, { walk: 0, ground: true, vy: 0 })
+      c.model.update(dt, p, c, 0, world, cam)
+      const left = c.model.arms[1]
+      assert.equal(left.hand.parent.parent, world)
+      assert.ok(
+        left.hand.getWorldPosition(new V()).distanceTo(c.attack.shoulder.getWorldPosition(new V())) < 0.09,
+      )
+      if (event === 'flight') p.flying = true
+      if (event === 'despawn') c.ai.live.length = 0
+      if (event === 'kill') a.dead = true
+      if (event === 'cancel') c.cancel()
+    }
+    run(0.8)
+    assert.ok(!c.attack && !a.missing.head && !c.model.lockRig.parent, event)
+  }
+})
+
 test('each station pauses replacements after a kill, then admits one outer patrol at a time', () => {
   const { c, p } = setup()
   const ai = c.ai
@@ -343,7 +655,7 @@ test('an aimed target entering at blade contact is hit once, never through a wal
     held.add('Block')
     c.ai.tick = () => {}
     if (wall) space.box(0, 10, -0.55, 2, 2, 0.1, 'wall')
-    run(0.15, 'Attack')
+    run(0.12, 'Attack')
     const a = add('walker', -1.31)
     run(0.5)
     assert.equal(a.health < 100, !wall)
@@ -485,4 +797,151 @@ test('day and night gunshot distance, settled actor counts and recycled effects'
   assert.ok(far.aggro > 0)
   for (let i = 0; i < 60; i++) c.fx.fly(new T.Group(), new V())
   assert.equal(c.fx.pieces.length, 50)
+})
+test('both hands stay aligned through locomotion, equip and every melee arc', () => {
+  const { p, c, run } = setup()
+  const camera = new T.PerspectiveCamera(74, 1.7, 0.05, 200)
+  const world = new T.Scene()
+  const frame = () => {
+    c.model.update(dt, p, c, 0, world, camera)
+    for (const a of c.model.arms) {
+      const axis = new V(0, 0, -1).applyQuaternion(a.hand.getWorldQuaternion(new T.Quaternion()))
+      const fore = new V(0, 1, 0).applyQuaternion(a.fore.getWorldQuaternion(new T.Quaternion()))
+      const bend = (axis.angleTo(fore) * 180) / Math.PI
+      assert.ok(bend <= 20, 'slot ' + c.slot + ' wrist bend ' + bend)
+      for (const group of [a.hand, a.fore, a.hand.parent]) {
+        const v = group.scale
+        assert.ok(v.x === v.y && v.x === v.z)
+      }
+      if (c.slot === 4) {
+        const back = new V(a.s, 0, 0).applyQuaternion(a.hand.quaternion)
+        assert.ok(back.y > 0 && back.dot(new V(0, 1, 1)) > 0.05, 'palm exposed at ' + p.walk)
+      }
+    }
+  }
+  for (const [slot, id] of ['machete', 'pick', 'mace', 'pistol', null, 'bow', 'shotgun'].entries()) {
+    c.inventory.hotbar[0] = id ? item(id) : null
+    c.syncWeapon()
+    assert.equal(c.slot, slot)
+    for (let i = 0; i < 195; i++) {
+      p.walk = i * 0.1
+      p.vz = i < 55 ? -4 : -7
+      p.sprint = i >= 55 && i < 99
+      p.ground = i < 99 || (i >= 141 && i < 155)
+      p.flying = i >= 155
+      p.vy = p.ground || p.flying ? 0 : 6 - (i - 99) * 0.3
+      p.landingTime = i >= 141 && i < 155 ? (155 - i) / 14 : 0
+      p.landing = 1
+      c.equip = Math.max(0, 0.41 - i * dt)
+      c.drawAmount = slot === 5 ? Math.min(1, i / 180) : 0
+      frame()
+    }
+    Object.assign(p, { vz: 0, ground: true, flying: false })
+    if (slot < 3 || slot === 4) {
+      for (let beat = 0; beat < 3; beat++) {
+        p.stamina = 140
+        run(dt, 'Attack')
+        assert.equal(c.attack.combo, beat)
+        for (let t = 0; t < 150 && c.attack; t++) {
+          frame()
+          run(dt)
+        }
+        assert.ok(!c.attack)
+      }
+    }
+  }
+})
+test('a full-health Kaos Lordu takes the heavy Beast strike without a head extraction', async () => {
+  const { Encounters } = await import('../src/encounters/encounters.js')
+  const { lairs } = await import('../src/core/config.js')
+  const { c, run } = setup()
+  const site = lairs.find((v) => v.id === 'overlord')
+  const boss = { site, health: site.hp, boss: true, dead: false, missing: {}, phase: 'rush' }
+  c.ai.encounters = {
+    active: boss,
+    combat: c,
+    tick() {},
+    closest(origin, dir) {
+      return { actor: boss, zone: 'head', distance: 1, point: origin.clone().add(dir) }
+    },
+    strike: Encounters.prototype.strike,
+  }
+  c.setBeastCheat(true)
+  run(0.12, 'Block')
+  assert.ok(!c.attack.grab && c.attack.boss === boss)
+  assert.equal(boss.health, site.hp)
+  run(0.8)
+  assert.ok(!boss.dead && !boss.missing.head && boss.health > 0 && boss.health < site.hp)
+  assert.equal(boss.stagger, 1)
+  assert.ok(!c.attack && !c.model.lockRig.parent && !c.contacts.latch)
+})
+test('Beast needs three Blood Monster head contacts, including right-click and nighttime', () => {
+  const previous = state.night
+  try {
+    for (const night of [0, 0.67, 1])
+      for (const key of ['Attack', 'Block']) {
+        state.night = night
+        const { c, p, add, run } = setup()
+        const a = add('blood', -1.3)
+        a.max = a.health = 450 * (1 + 0.9 * night)
+        c.ai.tick = () => {}
+        c.setBeastCheat(true)
+        const aim = a.rig.bones.head.localToWorld(new V(0, 0.075, 0)).sub(eyes(p))
+        p.yaw = Math.atan2(-aim.x, -aim.z)
+        p.pitch = Math.atan2(aim.y, Math.hypot(aim.x, aim.z))
+        for (let i = 1; i <= 3; i++) {
+          run(0.06, key)
+          assert.equal(c.attack.grab, key === 'Block' && i === 3)
+          run(1.1)
+          assert.ok(
+            Math.abs(a.health - (a.max * (3 - i)) / 3) < 1e-5,
+            key + ' hit ' + i + ' remaining ' + a.health,
+          )
+          assert.equal(!!a.dead, i === 3)
+          assert.equal(!!a.missing.head, i === 3)
+        }
+      }
+  } finally {
+    state.night = previous
+  }
+})
+
+test('fast machete triples survive guard, hit-stop and extraction without a fourth swing', () => {
+  for (const gap of [0, 0.06, 0.13, 0.17]) {
+    const { p, c, run, held, add } = setup()
+    const a = add('blood', -1.43)
+    c.ai.tick = () => {}
+    held.add('Block')
+    const d = a.rig.bones.head.localToWorld(new V(0, 0.075, 0)).sub(eyes(p))
+    p.yaw = Math.atan2(-d.x, -d.z)
+    p.pitch = Math.atan2(d.y, Math.hypot(d.x, d.z))
+    run(0.3)
+    const combos = []
+    const strike = c.confirmHit.bind(c)
+    c.confirmHit = (h, w, dir) => {
+      combos.push(c.attack.combo)
+      strike(h, w, dir)
+    }
+    if (gap === 0) {
+      c.input.attackTaps = 3
+      run(dt, 'Attack')
+      c.input.attackTaps = 0
+    } else for (let i = 0; i < 3; i++) run(gap, 'Attack')
+    run(2)
+    assert.deepEqual(combos, [0, 1, 2])
+    assert.equal(p.stamina, 100 - 3 * arsenal[0].cost)
+    assert.ok(p.blocking && !c.attack && !c.queue && !c.bladeTaps && !c.contacts.latch)
+  }
+})
+
+test('blade sweeps through the sight line laterally in all three cuts', async () => {
+  const { swing } = await import('../src/combat/weapons.js')
+  for (const [combo, t] of [0.38, 0.42, 0.47].entries()) {
+    const cut = (time) => swing({ combo, weapon: arsenal[0], t: time, duration: 1 })
+    const hit = cut(t)
+    const point = hit.handle.clone().addScaledVector(hit.direction, combo === 2 ? 0.46 : 0.436)
+    assert.ok(Math.hypot(point.x, point.y) < 0.001)
+    const delta = cut(t + 0.2).handle.sub(cut(t - 0.2).handle)
+    assert.ok(Math.abs(delta.x) > 0.5 && Math.abs(delta.y) < 0.12)
+  }
 })

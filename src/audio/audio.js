@@ -1,6 +1,9 @@
 import { combatSound } from './combat.js'
 import { bus, state } from '../core/state.js'
 export class AudioEngine {
+  hearing = 0
+  lastSteps = new WeakMap()
+  nextStep = 0
   start() {
     if (this.ctx) return this.ctx.resume()
     const c = (this.ctx = new AudioContext())
@@ -53,12 +56,13 @@ export class AudioEngine {
     o.start()
     o.stop(t + d)
   }
-  footstep(surface, intensity) {
+  footstep(surface, intensity, output = this.master) {
     // A muted heel followed by a much softer sole scrape. Vary the source
     // offset as well as the pitch so adjacent steps don't sound identical.
     const c = this.ctx
     const pitch = 0.92 + Math.random() * 0.16
-    const level = intensity * (0.88 + Math.random() * 0.17)
+    const level =
+      intensity * (0.88 + Math.random() * 0.17) * (output === this.master ? 1 - 0.2 * this.hearing : 1)
     const freq = { road: 650, grass: 1140, rock: 1020, cement: 550, wood: 390, metal: 1210 }[surface] || 590
     const touch = (freq, gain, delay, duration, type) => {
       const src = c.createBufferSource(),
@@ -73,7 +77,7 @@ export class AudioEngine {
       volume.gain.setValueAtTime(0, t)
       volume.gain.linearRampToValueAtTime(gain * level, t + 0.009)
       volume.gain.exponentialRampToValueAtTime(0.00001, t + duration)
-      src.connect(filter).connect(volume).connect(this.master)
+      src.connect(filter).connect(volume).connect(output)
       src.start(t, Math.random() * 2.6)
       src.stop(t + duration)
     }
@@ -116,16 +120,62 @@ export class AudioEngine {
       return
     }
   }
-  tick(distance, dt) {
+  // Listen to actual foot plants instead of starting a second movement timer.
+  // Only the mix changes. These cues never produce AI noise or reveal UI markers.
+  nearbySteps({ p, ai }) {
+    const cos = Math.cos(p.yaw),
+      sin = Math.sin(p.yaw)
+    let closest = 19,
+      side = 0,
+      selected
+    for (const actor of ai.live) {
+      const dx = actor.x - p.x,
+        dz = actor.z - p.z
+      const distance = Math.hypot(dx, actor.y - p.y, dz)
+      const beat = Math.floor(actor.phase / Math.PI)
+      const previous = this.lastSteps.get(actor.rig)
+      this.lastSteps.set(actor.rig, beat)
+      if (
+        beat === previous ||
+        previous === undefined ||
+        actor.dead ||
+        actor.crawler ||
+        actor.travel ||
+        Math.abs(actor.vy) > 0.2 ||
+        distance >= closest
+      )
+        continue
+      closest = distance
+      selected = actor
+      side = (dx * cos - dz * sin) / Math.max(0.5, distance)
+    }
+    if (!selected || this.ctx.currentTime < this.nextStep) return
+    this.nextStep = this.ctx.currentTime + 0.074
+    const pan = this.ctx.createStereoPanner()
+    pan.pan.value = 0.88 * side
+    pan.connect(this.master)
+    const heavy = selected.type === 'blood'
+    const level = this.hearing * (1 - closest / 19) ** 1.6 * (heavy ? 2.75 : 1.9)
+    this.footstep(heavy ? 'wood' : 'road', level, pan)
+  }
+  tick(distance, dt, combat) {
     if (!this.ctx) return
+    const active = state.mode === 'play' && combat?.p.beast
+    this.hearing += ((active ? 1 : 0) - this.hearing) * (1 - Math.exp(-dt * 7))
+    if (active && state.volume > 0) this.nearbySteps(combat)
     this.master.gain.setTargetAtTime(
       state.volume * (state.mode === 'play' ? 1 : 0.3),
       this.ctx.currentTime,
       0.04,
     )
-    this.wind.f.frequency.value = 215 + 85 * Math.sin(state.elapsed * 0.72) + state.night * 125
+    this.wind.f.frequency.value =
+      215 + 85 * Math.sin(state.elapsed * 0.72) + state.night * 125 + this.hearing * 34
     this.wind.v.gain.value = 0.19 + state.night * 0.15
     if (distance < 11 && Math.random() < dt * 15)
-      this.noise(1800 + Math.random() * 2900, 0.32 / (1 + distance), Math.random() * 0.1 + 0.02)
+      this.noise(
+        1800 + Math.random() * 2900,
+        (0.32 + 0.073 * this.hearing) / (1 + distance),
+        Math.random() * 0.1 + 0.02,
+      )
   }
 }

@@ -1,5 +1,6 @@
 // At this depth daylight haze masks over 99.5% of the scene.
 export const VIEW_DISTANCE = 145
+export const ULTRA_LOW_DISTANCE = 60
 export const SIZE = 1500,
   HALF = SIZE / 2,
   FLOOR = 3.4

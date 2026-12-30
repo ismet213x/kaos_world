@@ -18,8 +18,22 @@ export function combatHUD(c) {
     if (slot.classList.contains('active') !== (i === c.requested))
       slot.classList.toggle('active', i === c.requested)
   }
-  const v = bag.hotbar[c.requested]
-  label('weapon', v ? db[v.id].name : 'Yumruklar')
+  const beast = c.p.beast
+  const meter = el('rage')
+  const mode = beast ? 'active' : c.rage >= 50 ? 'ready' : ''
+  if (meter.className !== mode) meter.className = mode
+  const ratio = beast ? c.beastTime / 45 : c.rage / 50
+  el('rageFill').style.transform = 'scaleX(' + ratio + ')'
+  label(
+    'rageLabel',
+    beast
+      ? 'BEAST MOD   ' + (c.permanentBeast ? '∞' : Math.ceil(c.beastTime) + ' sn')
+      : c.rage >= 50
+        ? '[B]  DÖNÜŞ'
+        : 'ÖFKE   ' + c.rage + ' / 50',
+  )
+  const v = beast ? null : bag.hotbar[c.requested]
+  label('weapon', beast ? 'Canavar Yumrukları' : v ? db[v.id].name : 'Yumruklar')
   label(
     'count',
     v?.id === 'bow'

@@ -42,7 +42,12 @@ export function bind(p, input, combat) {
   el('quality').onchange = (e) => {
     state.quality = e.target.value
   }
+  el('debugBeast').onclick=()=>{
+    combat.setBeastCheat(!combat.permanentBeast)
+    debugLabels()
+  }
   function debugLabels() {
+    el('debugBeast').textContent='Beast Mod — '+(combat.permanentBeast?'AÇIK':'KAPALI')
     el('quality').value = state.quality
     el('debugHealth').textContent = 'Can 1000 — ' + (p.savedHealth ? 'AÇIK' : 'KAPALI')
     el('debugFlight').textContent = 'Uçma + Görünmezlik — ' + (p.flying ? 'AÇIK' : 'KAPALI')

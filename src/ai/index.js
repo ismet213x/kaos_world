@@ -215,6 +215,7 @@ export class AI {
     )
     if (this.p.flying) a.aggro = 0
     if (a.dead && !wasDead) {
+      this.onKill?.(a)
       this.population.stationKill(a, this.time)
       a.travel = null
       a.path = null
@@ -263,7 +264,7 @@ export class AI {
         if (dist < 20 && a.type !== 'blood') emit('sound', a.type)
       }
       a.aggro = Math.max(5, a.aggro)
-      if (a.type === 'blood' && a.sight && !a.roarCooldown && !a.roar && !a.action && !a.crawler) {
+      if (a.type === 'blood' && !a.stun && a.sight && !a.roarCooldown && !a.roar && !a.action && !a.crawler) {
         a.roar = 2.59
         a.rallied = false
         a.path = null
@@ -452,6 +453,8 @@ export class AI {
     a.max = max
     for (const k of ['alert', 'aggro', 'stun', 'cool', 'think', 'trail', 'knock'])
       a[k] = Math.max(0, a[k] - dt)
+    a.clutch = Math.max(0, a.clutch - dt * 5)
+    a.twist = Math.max(0, a.twist - dt * 5)
     const blood = a.type === 'blood'
     if (blood && !a.aggro) a.roarCooldown = Math.max(0, a.roarCooldown - dt)
     a.time += dt
@@ -555,6 +558,10 @@ export class AI {
         : moving
           ? pace * (a.limp ? 0.57 : 1) * (1 + (blood ? 0.095 : 0.32) * n)
           : a.dir.length() * (blood ? 0.88 : 0.33)
+    if (a.reaction && !a.crawler) {
+      const r = a.reaction
+      if (r.zone === 'gut' || r.zone.endsWith('Leg')) a.speed *= 0.27 + 0.73 * Math.min(1, r.age / r.duration)
+    }
     const ac = a.action
     if (ac?.rush && !a.stun && ac.time < ac.wind + 0.09) {
       const forward = ac.committed ? ac.dx * delta.x + ac.dz * delta.z : 1

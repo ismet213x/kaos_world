@@ -7,7 +7,7 @@ const forward = new V(0, 0, -1),
   dir = new V(),
   delta = new V()
 const local = new T.Matrix4()
-function anchor(hit) {
+export function anchor(hit) {
   const a = hit.actor
   if (a.boss) return a.actor.root.getObjectByName(hit.zone === 'head' ? 'Head' : 'Chest')
   const bones = a.rig.bones

@@ -83,7 +83,7 @@ export class Rescue {
     view.scene.add(this.stage)
     this.team = new T.Group()
     this.pivot = new T.Group()
-    this.player = new Actor('pars')
+    this.player = new Actor('kor')
     bindPose(this.player)
     this.player.root.position.y = -0.91
     this.pivot.add(this.player.root)

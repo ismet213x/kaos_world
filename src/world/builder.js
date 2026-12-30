@@ -5,7 +5,7 @@ import * as T from 'three'
 import { materials, meshes } from '../core/assets.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { Space } from '../player/space.js'
-import { containerAnchors, clamp, VIEW_DISTANCE } from '../core/config.js'
+import { containerAnchors, clamp, VIEW_DISTANCE, ULTRA_LOW_DISTANCE } from '../core/config.js'
 const cube = new T.BoxGeometry(),
   stone = new T.DodecahedronGeometry(1, 0),
   tube = new T.CylinderGeometry(0.5, 0.5, 1, 10)
@@ -338,7 +338,7 @@ export class Builder {
       const d = (a - x) ** 2 + (b - z) ** 2
       const range =
         state.quality === 'ultraLow' && min === 0
-          ? Math.min(r, 68 + (o.boundingSphere?.radius || 24))
+          ? Math.min(r, ULTRA_LOW_DISTANCE + (o.boundingSphere?.radius || 24))
           : r + (state.quality === 'high' ? o.userData.outerRange || 0 : 0)
       o.visible = !o.userData.disabled && d < range * range && d >= min * min
       if (o.visible && o.userData.detailMatrices) this.details.push(o)

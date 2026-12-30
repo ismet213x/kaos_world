@@ -32,7 +32,7 @@ try {
   await page.click('#play:enabled', { timeout: 90000 })
   await page.waitForFunction(() => kaos.state.mode === 'play')
   for (const [quality, far, size] of [
-    ['ultraLow', 68, 512],
+    ['ultraLow', 60, 512],
     ['low', 105, 1024],
     ['high', 200, 3072],
     ['medium', 145, 2048],

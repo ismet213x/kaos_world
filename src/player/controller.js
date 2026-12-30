@@ -416,10 +416,10 @@ export class Controller {
     if (this.stamina <= 0) this.exhausted = true
     if (this.stamina > 20) this.exhausted = false
     this.sprint = (key('ShiftLeft') || key('ShiftRight')) && a > 0 && !this.exhausted && this.height === stand
-    this.stamina = clamp(this.stamina + (this.sprint ? -8 : this.boost > 0 ? 33.6 : 16.8) * dt, 0, this.maxStamina)
+    this.stamina = this.beast ? this.maxStamina : clamp(this.stamina + (this.sprint ? -8 : this.boost > 0 ? 33.6 : 16.8) * dt, 0, this.maxStamina)
     const dx = this.fx * a - this.fz * b,
       dz = this.fz * a + this.fx * b
-    const surfaceSpeed = this.sprint ? 8.35 : this.height === duck ? 2.45 : 4.76
+    const surfaceSpeed = (this.sprint ? 8.35 : this.height === duck ? 2.45 : 4.76) * (this.beast ? 1.36 : 1)
     const terrainStep = this.ground && Math.abs(this.y - terrain(this.x, this.z)) < 0.002
     const slope = terrainStep ? this.grade(dx, dz, Math.hypot(dx, dz)) : 0
     // Preserve speed measured along the surface, including diagonal traversals.
