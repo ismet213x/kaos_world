@@ -1,13 +1,16 @@
 import { ContactFX } from './contact.js'
-import { impactProfile, impactDirection } from './impact.js'
-import { transform, beastTick, startBeast, strikeBeast } from './beast.js'
+import { impactProfile } from './impact.js'
+import { MeleeFeedback } from './kick.js'
+import { sweepHit, contactDynamics } from './sweep.js'
+import { updateBeastFX } from './beastFX.js'
+import { transform, clearBeast, beastTick, startBeast, strikeBeast } from './beast.js'
 import { scatter, pumpTick, shellTime } from './shotgun.js'
 import { AI, label } from '../ai/index.js'
 import { Effects } from './effects.js'
 import { ViewModel } from './viewmodel.js'
 import { V, aim, eyes, trace } from './queries.js'
 import { Arrows } from './arrows.js'
-import { weaponSlots, swing } from './weapons.js'
+import { weaponSlots, setStroke } from './weapons.js'
 import { Inventory, db, searchCorpse } from '../inventory/index.js'
 import { Loot } from '../inventory/loot.js'
 import { beginPunch, punchTick } from './fists.js'
@@ -17,6 +20,7 @@ import { clamp, smooth } from '../core/config.js'
 import * as T from 'three'
 export class Combat {
   constructor({ world, player, scene, input, camera }) {
+    this.feedback = new MeleeFeedback()
     this.contacts = new ContactFX(scene)
     this.space = world.space
     this.p = player
@@ -56,12 +60,17 @@ export class Combat {
   setBeastCheat(on) {
     transform(this, on, on)
   }
+  endLife() {
+    this.cancel()
+    this.feedback.clear()
+    clearBeast(this)
+    this.syncWeapon()
+  }
   reset() {
     this.contacts.clear()
     this.model.releaseGrip?.()
-    this.rage = this.beastTime = this.beastIntro = 0
-    this.p.beast = false
-    this.p.dizzy = 0
+    this.feedback.clear()
+    clearBeast(this)
     this.arrows.clear()
     this.drawAmount = 0
     this.nextFocus = this.nextBody = 0
@@ -88,6 +97,7 @@ export class Combat {
       cool: 0,
       pumpReady: 0,
       ejection: null,
+      sequence: 0,
       lastSlash: -5,
       chainNext: false,
       bladeTaps: 0,
@@ -143,11 +153,12 @@ export class Combat {
     this.contacts.end()
     this.model.releaseGrip?.()
     if (this.attack?.grab) {
-      this.fx.releaseCarry?.()
       const { victim, rig } = this.attack
       if (victim.rig === rig) victim.clutch = victim.twist = 0
     }
     this.drawAmount = 0
+    this.hitstop = 0
+    this.sequence = 0
     this.attack = null
     this.combo = 0
     this.chainNext = false
@@ -207,15 +218,27 @@ export class Combat {
       ? this.camera.getWorldDirection(new V())
       : aim(this.p)
   }
+  sweepHit(a, w) {
+    return sweepHit(this, a, w)
+  }
   confirmHit(h, w, dir) {
     const wasDead = h.actor.dead
     const previous = h.actor.missing[h.zone]
     const melee = !w.ammoId && !w.magazine && ['machete', 'mace', 'pick', 'fists'].includes(w.id)
     const combo = this.attack?.combo ?? w.index ?? 0
-    if (melee && this.attack) w = { ...w, heldStrike: true, index: combo }
+    if (melee) w = { ...w, heldStrike: true, index: combo, impact: contactDynamics(this.attack, w, h, dir) }
     this.ai.strike(h, dir, w)
+    if (h.blocked) {
+      this.confirm = 0
+      this.killed = this.crit = false
+      if (melee) {
+        this.hitstop = .064
+        if (this.attack) this.attack.contact = true
+      }
+      return
+    }
     this.confirm = 0.18
-    this.crit = h.zone === 'head'
+    this.crit = h.zone === 'head' || !!h.critical
     this.killed = !wasDead && h.actor.dead
     const stats = this.lootWorld.stats
     if (this.killed && !h.actor.boss) {
@@ -223,18 +246,30 @@ export class Combat {
       if (h.actor.type === 'blood') this.say('Kan Yırtıcısı öldürüldü · ' + stats.blood)
       if (h.actor.type === 'reaper') this.say('Biçici öldürüldü · ' + stats.reaper)
     }
-    if (this.crit && !wasDead) {
+    if (this.crit && !wasDead && !h.critical) {
       stats.head++
       this.say('Kafa Vuruşu!')
     }
-    emit('sound', 'confirm')
+    if (!melee) emit('sound', 'confirm')
     if (!w.ammoId) {
       this.dirt[this.slot] = Math.min(1, this.dirt[this.slot] + (this.slot === 4 ? 0.12 : 0.24))
       if (this.active) this.active.dirt = this.dirt[this.slot]
       this.wear((this.slot + 1) * (w.heavy ? 1.1 : 0.6) + 0.55)
       const profile = melee && !wasDead ? impactProfile(w, h.zone, this.killed, combo) : null
       this.hitstop = profile?.stop ?? w.stop
-      this.shake = Math.max(this.shake, this.hitstop * (w.beast ? 4.3 : 3.5))
+      if (profile) {
+        this.feedback.hit(w, dir, this.p)
+        emit('sound', {
+          kind: 'melee',
+          weapon: w.id,
+          heavy: w.impact.finishing,
+          finisher: !!w.finisher,
+          beast: !!w.beast,
+          intensity: w.intensity || 0,
+          zone: h.zone,
+          power: w.impact.power,
+        })
+      }
       if (this.attack) {
         this.attack.contact = true
         if (profile) {
@@ -308,14 +343,15 @@ export class Combat {
       weapon: w,
       linked: this.chainNext,
       t: 0,
-      duration: w.id === 'machete' ? [0.32, 0.335, 0.395][combo] : w.duration + [0, 0.04, 0.21][combo],
+      duration: w.duration + [0, 0.04, 0.21][combo],
+      peak: [0.38, 0.42, 0.47][combo],
       combo: this.combo,
       tilt: (Math.random() - 0.5) * 0.089,
       hits: new Set(),
     }
+    setStroke(this.attack, this.sequence++)
     this.chainNext = false
     this.combo = (this.combo + 1) % 3
-    emit('sound', w.id)
   }
   sweep(dt) {
     if (this.contacts.latch) return
@@ -331,37 +367,32 @@ export class Combat {
         return
       }
       a.charged = true
+      setStroke(a, a.sequence)
       w = a.weapon = { ...w, heavy: true, damage: w.damage * 1.28, force: w.force * 1.27 }
       this.p.stamina = Math.max(0, this.p.stamina - 6)
     }
     a.t += dt
-    const { active, f } = swing(a)
-    // Cast once when crossing the apex. The weapon arc only affects the impulse.
-    if (active && !a.sampled) {
+    const marker = a.duration * a.peak
+    if (!a.sent && a.t >= marker - Math.min(marker * 0.54, w.id === 'mace' ? 0.115 : 0.078)) {
+      a.sent = true
+      emit('sound', { kind: 'swing', weapon: w.id, heavy: !!w.heavy || a.combo === 2, charged: !!a.charged })
+    }
+    if (!a.sampled && a.t >= marker) {
       a.sampled = true
-      const origin = this.origin(),
-        ray = this.direction()
-      const limit = trace(this.space, origin, ray, w.reach).distance
-      const h =
-        this.ai.closest(origin, ray, limit, false, 0, a.hits, true) ||
-        (state.gore && this.ai.closest(origin, ray, limit, true, 0, a.hits, true))
+      const h = this.sweepHit(a, w)
       if (h) {
-        a.hits.add(h.actor)
-        this.confirmHit(h, w, impactDirection(ray, w, a.combo))
+        // Stop exactly on the same pose used by the swept edge, even when
+        // the fixed step overshoots the marker by a few milliseconds.
+        a.t = marker
+        this.confirmHit(h, w, h.dir)
+        return
       }
     }
-    if (
-      active &&
-      f > 0.43 &&
-      f < 0.61 &&
-      ((a.combo === 1 && w.id === 'mace') || (a.combo === 0 && w.id === 'pick'))
-    )
-      this.shake = Math.max(this.shake, 0.14)
     if (
       a.t >= a.duration ||
       (this.queue &&
         a.sampled &&
-        a.t >= a.duration * (w.id === 'machete' ? 0.69 : 0.76) &&
+        a.t >= a.duration * (w.id === 'machete' ? 0.79 : 0.76) &&
         a.combo < 2 &&
         this.p.stamina >= w.cost)
     ) {
@@ -372,6 +403,7 @@ export class Combat {
   }
   loot(dt) {
     if (
+      this.lootWorld.opening || this.lootWorld.focus?.presentation ||
       this.p.hang ||
       this.p.leap ||
       this.attack ||
@@ -430,16 +462,17 @@ export class Combat {
       if (victim.rig !== rig || !(contact ? this.ai.corpses : this.ai.live).includes(victim)) this.cancel()
     }
     this.contacts.tick(this, dt)
-    if (this.hitstop > 0) {
-      this.hitstop -= dt
-      return
-    }
+    // Only the player's attacking arm resists at contact. Movement, incoming
+    // attacks, the rest of the world and the input queue keep advancing.
+    const attackStep = Math.max(0, dt - this.hitstop)
+    this.hitstop = Math.max(0, this.hitstop - dt)
+    this.feedback.tick(this, dt)
     this.time += dt
     for (const m of this.messages) m.life -= dt
     for (let j = this.messages.length - 1; j >= 0; j--)
       if (this.messages[j].life <= 0) this.messages.splice(j, 1)
     for (const k of ['wrap', 'boost']) p[k] = Math.max(0, p[k] - dt)
-    const stowed = p.hang || p.leap || p.mantle?.bar
+    const stowed = p.inCar || p.hang || p.leap || p.mantle?.bar
     if (stowed) {
       for (const k of ['KeyF', 'KeyE', 'Attack', 'KeyR', 'KeyH', 'Block']) {
         input.take(k)
@@ -477,7 +510,7 @@ export class Combat {
         this.queue = queue
       }
     }
-    const handling = input.down('KeyE') || input.down('KeyF') || p.wrap
+    const handling = input.down('KeyE') || input.down('KeyF') || p.wrap || this.lootWorld.opening?.t < 1
     const taps = input.attackTaps || 1
     const swingNow = input.take('Attack')
     // A release and re-press can land between ticks, especially during hit-stop.
@@ -556,9 +589,11 @@ export class Combat {
         }
       }
     }
-    if (this.attack?.beast) strikeBeast(this, dt)
-    else if (this.attack?.punch) punchTick(this, dt)
-    else if (this.attack) this.sweep(dt)
+    if (attackStep > 0 && this.attack) {
+      if (this.attack.beast) strikeBeast(this, attackStep)
+      else if (this.attack.punch) punchTick(this, attackStep)
+      else this.sweep(attackStep)
+    }
     this.block = p.blocking = !!(
       !busy &&
       !p.beast &&
@@ -599,6 +634,7 @@ export class Combat {
   prepareView(dt, view) {
     this.contacts.alignToPose()
     this.model.update(dt, this.p, this, state.night, view.scene, view.camera)
+    updateBeastFX(this, view, dt)
   }
   draw(dt, view) {
     this.model.render(view.renderer, view.camera)

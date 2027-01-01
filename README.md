@@ -48,12 +48,17 @@ Kızılvadi’de güvenli bölgenin bulunduğu binanın doğu cephesinde sarı i
 
 ## Modeller ve hareket
 
-`node tests/models.mjs` tüm yeni dosyaları GLTFLoader ile açar. Kaynak model görünümlerini `.test-output/models.jpg`, iskelet hiyerarşisini ve ölçüleri `.test-output/models.json` içinde saklar. Aşağıdaki değerler özgün dosyalara aittir. Modelin önü oyun içinde +Z eksenine bakar.
+`node tests/models.mjs` tüm yeni dosyaları GLTFLoader ile açar. Kaynak model görünümlerini `.test-output/models.jpg`, iskelet hiyerarşisini ve ölçüleri `.test-output/models.json` içinde saklar. Aşağıdaki değerler özgün dosyalara aittir. Zombilerin önü oyun içinde +Z eksenine, el silahlarının namluları −Z eksenine bakar.
 
 | Dosya | Üçgen | Doku kenarı | Kemik | Gömülü hareket | Kullanım |
 | --- | ---: | --- | ---: | --- | --- |
-| zombie.glb | 3.948 | 512 ve 1024 | 0 | Yok | Gezgin, Koşucu ve polis |
-| zombie_walk_test.glb | 32.880 | 1024 | 66 | ANIMATION ZOMBIE, 4,03 sn | Sivil Gezgin ve yürüyüş |
+| zombı_normalvekosan.glb | 25.525 | 1024 | 0 | Yok | Gezgin, Koşucu ve polis |
+| kopmuş uzuvlu zombi 3d modeli.glb | 26.797 | 1024 | 0 | Yok | Kopan kol ve bacaklar |
+| hurda sokak aracı 3d模型.glb | 8.309 | 1024 | 0 | Yok | Sokaklardaki araçlar |
+| uzun namlulu tabanca 3d model.glb | 8.722 | 1024 | 0 | Yok | Tabanca |
+| pompalı tüfek 3d model.glb | 8.844 | 1024 | 0 | Yok | Pompalı |
+| paslı kanlı pala 3d model.glb | 7.721 | 1024 | 0 | Yok | Pala |
+| post-apocalyptic spiked mace 3d model.glb | 9.553 | 1024 | 0 | Yok | Gürz |
 | zombie_monster_walk.glb | 22.044 | 1024 | 59 | GltfAnimation 0, 2,97 sn | Tüküren |
 | zombie_monster_slasher_necromorph.glb | 6.278 | 1024 | 34 | anim, 4,03 sn | Biçici |
 | armchair.glb | 24.274 | 1024 | 0 | Yok | Berjer |
@@ -63,7 +68,7 @@ Kızılvadi’de güvenli bölgenin bulunduğu binanın doğu cephesinde sarı i
 | television_11.glb | 1.918 | 1024 | 0 | Yok | Tüplü televizyon |
 | toska_armchair__sofa.glb | 30.152 | 1024 | 0 | Yok | Ayrı yerleştirilen kanepe ve koltuk |
 
-`src/ai/skins.js` iskeletsiz sokak modeline çalışma anında eklem ağırlıkları atar. Üç gömülü klibin dönüşlerini ortak iskelete aktarır. Konumu, vuruş zamanını, tepkileri ve çöküşü mevcut hareket sistemi yönetir. `node tests/infected.mjs` taban yüksekliğini, uzayan üçgenleri ve animasyon bağlarını denetler.
+`src/ai/skins.js` iskeletsiz sokak modeline çalışma anında eklem ağırlıkları atar. Tüküren ve Biçici modellerinin gömülü kliplerindeki eklem dönüşlerini ortak iskelete aktarır. Konumu, vuruş zamanını, tepkileri ve çöküşü mevcut hareket sistemi yönetir. `node tests/infected.mjs` taban yüksekliğini, uzayan üçgenleri ve animasyon bağlarını denetler.
 
 ## Doğrulama
 

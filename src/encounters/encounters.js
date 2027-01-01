@@ -6,6 +6,7 @@ import { state, emit } from '../core/state.js'
 import { spawn } from '../ai/population.js'
 import { eyes, visible, V } from '../combat/queries.js'
 import { Rewards } from './rewards.js'
+import { ShieldBoss } from './shield.js'
 import { Actor, sprite } from './cast.js'
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
@@ -46,13 +47,14 @@ export class Encounters {
   active = null
   cleared = new Set()
   timers = new Map()
-  constructor(combat, scene) {
+  constructor(combat, scene, options) {
     this.rewards = new Rewards(combat, scene)
     this.combat = combat
     this.ai = combat.ai
     this.ai.encounters = this
     this.p = combat.p
     this.panel = document.querySelector('#encounter')
+    if (options?.source) this.shield = new ShieldBoss(this, scene, options)
     this.cast = new Map()
     for (const site of lairs) {
       const lord = site.id === 'overlord'
@@ -92,6 +94,8 @@ export class Encounters {
     }
   }
   reset(full = true) {
+    if (full) this.shield?.reset()
+    else this.shield?.hide()
     if (this.active) {
       if (!full && this.active.dead) this.rewards.spawn(this.active.site)
       this.active.group.visible = false
@@ -302,8 +306,9 @@ export class Encounters {
     b.z = z
     return true
   }
-  closest(origin, dir, max) {
+  closest(origin, dir, max, skip) {
     const b = this.active
+    if (!b && this.shield && !skip?.has(this.shield)) return this.shield.closest(origin, dir, max)
     if (
       !b ||
       b.dead ||
@@ -338,6 +343,7 @@ export class Encounters {
     }
   }
   strike(h, dir, w) {
+    if (this.shield && h.actor === this.shield) return this.shield.strike(h, dir, w)
     const b = this.active
     if (b !== h.actor || b.dead || b.phase === 'rise') return
     b.health = Math.max(0, b.health - w.damage * (h.zone === 'head' ? 1.65 : 1))
@@ -366,6 +372,7 @@ export class Encounters {
   }
   tick(dt) {
     this.rewards.tick(dt)
+    this.shield?.tick(dt)
     const p = this.p
     if (!this.active) {
       if (!p.flying) {

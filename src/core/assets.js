@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { prepareScan } from '../combat/weaponScans.js'
 import { fallbackPump, prepareRanged } from '../combat/rangedModels.js'
 import { files, glbLoader } from './glb.js'
 import { prepareSkin } from '../ai/skins.js'
@@ -25,10 +26,7 @@ export const models = {
   barrier: 'concrete_road_barrier_02',
   tyre: 'old_tyre',
   log: 'dead_tree_trunk',
-  machete: 'machete',
   pick: 'picke_dirty_01',
-  mace: 'ornate_medieval_mace',
-  pistol: 'service_pistol',
 }
 export function modelPath(id) {
   if (files[id]) return root + 'models/' + files[id] + '.glb'
@@ -82,7 +80,8 @@ async function readModel(id) {
   const result = await attempt(modelPath(id), (url) => loader.loadAsync(url))
   if (!result) return
   const group = result.scene
-  if (['human', 'blood', 'reaper', 'spitter'].includes(id))
+  if (id === 'driver' || id === 'shieldBoss') return group
+  if (['human', 'severed', 'blood', 'reaper', 'spitter'].includes(id))
     return attempt(modelPath(id), () => prepareSkin(id, result))
   if (id === 'bin')
     group.traverse((o) => {
@@ -111,6 +110,21 @@ function storeMesh(id, group) {
   if (id === 'bin') for (const o of [...group.children]) if (o.name.includes('rust')) o.removeFromParent()
   if (id === 'tyre') group.rotation.x = Math.PI / 2
   group.updateMatrixWorld(true)
+  // cupboard.glb is authored with its right door already swung open.
+  // Bake the closed pose before normalizing, retaining the hinge for interaction.
+  const door = id === 'cabinet' && group.getObjectByName('porte_lambert1_0')
+  let hinge
+  if (door) {
+    const bounds = new T.Box3().setFromObject(door, true)
+    hinge = bounds.getCenter(new T.Vector3())
+    hinge.z = bounds.min.z
+    const turn = new T.Matrix4().makeTranslation(hinge)
+      .multiply(new T.Matrix4().makeRotationY(-Math.PI / 2))
+      .multiply(new T.Matrix4().makeTranslation(-hinge.x, -hinge.y, -hinge.z))
+    door.geometry = door.geometry.clone().applyMatrix4(
+      door.matrixWorld.clone().invert().multiply(turn).multiply(door.matrixWorld),
+    )
+  }
   const b = new T.Box3().setFromObject(group, true),
     s = b.getSize(new T.Vector3()),
     c = b.getCenter(new T.Vector3())
@@ -123,9 +137,10 @@ function storeMesh(id, group) {
       meshes[id].push({
         geometry: o.geometry.clone().applyMatrix4(transform.clone().multiply(o.matrixWorld)),
         material: o.material,
+        hinge: o === door ? hinge.clone().applyMatrix4(transform) : null,
       })
   })
-  if (files[id]) {
+  if (files[id] && !door) {
     const parts = new Map()
     for (const p of meshes[id]) {
       const m = p.material
@@ -182,15 +197,8 @@ async function loadWeapon(id) {
     return
   }
   const group = result.scene
-  if (id === 'bow' || id === 'shotgun') return prepareRanged(id, group, weapons)
-  if (id === 'pistol') {
-    for (const child of [...group.children]) {
-      if (child.name.endsWith('_b') || child.name.endsWith('_empty') || child.name.endsWith('_bullet'))
-        child.removeFromParent()
-      if (child.name.endsWith('_loaded')) child.position.x = 0
-    }
-  }
-  weapons[id] = group
+  if (id === 'bow') return prepareRanged(id, group, weapons)
+  weapons[id] = id === 'pick' ? group : prepareScan(id, group)
 }
 export async function loadAssets(progress) {
   const tasks = [],

@@ -13,13 +13,6 @@ export function prepareRanged(id, source, weapons) {
     const g = o.geometry.clone().applyMatrix4(o.matrixWorld)
     if (arrow) {
       g.translate(-0.006, -0.014, -0.01).rotateX(Math.PI / 2)
-    } else if (id === 'shotgun') {
-      // The export points up and slightly left along +X. Level the bore at the trigger.
-      g.translate(0.7, -1.15, 0.765)
-        .rotateZ(-0.135)
-        .rotateY(-0.05)
-        .rotateY(Math.PI / 2)
-        .scale(0.36, 0.36, 0.36)
     } else {
       g.translate(0.144, -0.603, 0).rotateY(Math.PI / 2)
       // The original string has rings of vertices running between the metal tips.
@@ -44,7 +37,7 @@ export function prepareRanged(id, source, weapons) {
       g.morphAttributes.position = [drawn]
     }
     const mesh = new T.Mesh(g, o.material)
-    mesh.name = o.name.startsWith('Grip_Lp') ? 'pump' : o.name
+    mesh.name = o.name
     ;(arrow ? weapons.arrow : group).add(mesh)
   })
 }

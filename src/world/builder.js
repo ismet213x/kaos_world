@@ -68,6 +68,11 @@ export class Builder {
     obj.rotation.set(rx, rot, rz, 'YXZ')
     obj.updateMatrix()
     const entry = [obj.matrix.clone(), tint]
+    if (this.storageParts) {
+      entry.storage = this.storageParts
+      entry.order = this.storageParts.next ?? 0
+      this.storageParts.next = entry.order + 1
+    }
     this.batches.get(key).items.push(entry)
     return entry
   }
@@ -84,17 +89,20 @@ export class Builder {
     this.instance('cube', m, x, y + h / 2, z, w, h, d, tint, rot)
     if (solid) return this.space.box(x, y, z, w, h, d, m, typeof solid === 'object' ? solid : {})
   }
-  prop(id, x, y, z, w, h, d, solid = true, turn = false) {
+  prop(id, x, y, z, w, h, d, solid = true, turn = false, pitch = 0) {
     const yaw = typeof turn === 'number' ? turn : turn ? Math.PI / 2 : 0
     const swap = Math.abs(Math.sin(yaw)) > 0.5
     // Tall route crates keep the existing parkour collider on a timber plinth.
     if (id === 'crate') mark(this, 'contact', x, y + 0.013, z, w * 1.55, d * 1.61)
     const lift = id === 'crate' && h > 0.91 ? h - 0.84 : 0
     if (lift) this.box('wood', x, y, z, w, lift, d, 0x76614b, false)
+    const previous = this.storageParts
+    if (!previous && solid && ['crate', 'bin', 'box', 'cabinet'].includes(id)) this.storageParts = []
     if (meshes[id])
-      this.instance(id, 'model', x, y + lift, z, swap ? d : w, h - lift, swap ? w : d, 0xffffff, yaw)
+      this.instance(id, 'model', x, y + lift, z, swap ? d : w, h - lift, swap ? w : d, 0xffffff, yaw, pitch)
     else this.box(id === 'crate' ? 'wood' : 'metal', x, y + lift, z, w, h - lift, d, 0xffffff, false)
-    if (solid) this.space.box(x, y, z, w, h, d, id === 'crate' ? 'wood' : 'metal', { prop: id })
+    if (solid) this.space.box(x, y, z, w, h, d, id === 'crate' ? 'wood' : 'metal', { prop: id, parts: this.storageParts, lift })
+    this.storageParts = previous
   }
   ramp(x, y, z, w, d, rise, axis = 'z', m = 'wood') {
     const len = axis === 'z' ? d : w,
@@ -253,6 +261,7 @@ export class Builder {
       for (const { geometry, material } of parts) {
         const mesh = new T.InstancedMesh(geometry, material, items.length)
         items.forEach(([matrix, t, bar], i) => {
+          items[i].storage?.push({ mesh, i, matrix, order: items[i].order })
           if (bar)
             bar.segments.push({ attribute: mesh.instanceMatrix, index: i * 16 + 13, y: matrix.elements[13] })
           mesh.setMatrixAt(i, matrix)
@@ -351,6 +360,7 @@ export class Builder {
     let count = 0,
       dirty = false
     for (let i = 0; i < src.length; i += 16) {
+      if (o.userData.hiddenStorage?.has(i)) continue
       if ((src[i + 12] - x) ** 2 + (src[i + 14] - z) ** 2 > radius * radius) continue
       if (frustum) {
         // Loaded props are normalized to a unit box with the origin at the sole.

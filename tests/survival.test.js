@@ -124,7 +124,7 @@ test('all station office drawers, silent unlock and rack retrieval', () => {
     run(0.5, 'KeyE')
     assert.ok(loot.opened.has(station) && !door.locked && door.t === 1)
     assert.equal(bag.count('key'), 0)
-    const rack = loot.containers.find((a) => a.item === 'service_pistol_1k' && Math.abs(a.z - station.z) < 16)
+    const rack = loot.containers.find((a) => a.item === 'pistol' && Math.abs(a.z - station.z) < 16)
     look(rack, y, 1.12)
     run(0.9, 'KeyE')
     assert.equal(bag.count('pistol'), 1, c.prompt + ' ' + loot.focus?.containerType)

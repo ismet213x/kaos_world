@@ -310,12 +310,6 @@ body[data-mode='death'] #death {
   width: 7px;
   height: 7px;
 }
-#aim.gun {
-  box-shadow:
-    8px 0 white,
-    -8px 0 white,
-    0 8px white;
-}
 #aim.ads {
   height: 3px;
   width: 3px;

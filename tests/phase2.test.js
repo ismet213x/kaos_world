@@ -140,14 +140,14 @@ test('beast swings alternate fists, hit at the apex and keep the guard back', ()
     frame()
   }
   const [right, left] = c.model.arms
-  for (let index = 0; index < 4; index++) {
+  for (let index = 0; index < 6; index++) {
     const hitter = index % 2 ? right : left,
       guard = index % 2 ? left : right
     const rest = hitter.hand.position.z
     run(dt, 'Attack')
     const a = c.attack
     assert.equal(a.combo, index)
-    assert.ok(a.wind >= 0.23 && a.impact >= 0.38)
+    assert.ok(a.wind >= 0.04 && a.impact >= 0.095 && a.wind < a.impact && a.impact < 0.17)
     let minZ = 0
     while (c.attack && a.t < 1.2) {
       frame()
@@ -176,7 +176,7 @@ test('head punch waits for contact, preserves head proportions, and a lost grab 
     }
     const scale = a.rig.bones.head.scale.clone()
     aimHead()
-    run(0.39, grab ? 'Block' : 'Attack')
+    run(grab ? 0.39 : 0.065, grab ? 'Block' : 'Attack')
     assert.ok(!a.dead && a.health === a.max)
     if (grab) {
       assert.ok(a.clutch > 0.7)
@@ -217,7 +217,12 @@ test('only the apex can acquire a new target', () => {
   for (const weapon of [0, 2, 4]) {
     const { c, run, add } = setup()
     c.slot = weapon
-    run(weapon === 4 ? 0.15 : weapon === 2 ? 0.152 : 0.14, 'Attack')
+    run(dt, 'Attack')
+    const a0 = c.attack
+    const apex = weapon === 4 ? a0.weapon.coil + a0.weapon.extend : a0.duration * a0.peak
+    run(apex - 2 * dt)
+    assert.ok(!a0.sampled)
+    run(2 * dt)
     assert.ok(c.attack.sampled)
     const a = add()
     run(0.14)
@@ -260,7 +265,7 @@ function anchored(slot, full = false, lethal = false) {
   p.yaw = Math.atan2(-dir.x, -dir.z)
   p.pitch = Math.asin(dir.y)
   c.startAttack(w)
-  c.attack.t = 0.15
+  c.attack.t = c.attack.peak * c.attack.duration
   c.attack.sampled = true
   c.confirmHit({ actor: a, point, zone: 'head', distance: 1.5 }, w, dir)
   return { ...ctx, a, point }
@@ -271,8 +276,16 @@ test('two tiers use real-size removable clones and respect the blade edge and sp
     for (const method of ['quick', 'charged', 'kill']) {
       const { c, run, a, point } = anchored(slot, method === 'charged', method === 'kill')
       const s = c.contacts.latch
+      if (method === 'kill') {
+        assert.ok(!s && a.dead && a.missing.head)
+        assert.equal(c.fx.pieces.filter((o) => o.head).length, 1)
+        assert.ok(!c.contacts.scene.getObjectByName('meleeContact'))
+        run(0.9)
+        assert.equal(c.fx.pieces.filter((o) => o.head).length, 1)
+        continue
+      }
       assert.ok(s)
-      const full = method !== 'quick'
+      const full = method === 'charged'
       assert.equal(s.full, full)
       assert.ok(s.node.position.distanceTo(point) < 0.0001)
       assert.notEqual(s.art, s.model.group)
@@ -287,8 +300,7 @@ test('two tiers use real-size removable clones and respect the blade edge and sp
       assert.ok(s.draw > 0)
       run(0.05)
       assert.ok(!s.node.parent && !s.art.parent && !c.contacts.latch && s.model.group.visible)
-      assert.equal(a.dead, method === 'kill')
-      if (a.dead) assert.ok(a.missing.head)
+      assert.ok(!a.dead && !a.missing.head)
     }
 })
 test('on interruption no world weapon, hidden viewmodel or stale target survives', () => {
@@ -943,5 +955,155 @@ test('blade sweeps through the sight line laterally in all three cuts', async ()
     assert.ok(Math.hypot(point.x, point.y) < 0.001)
     const delta = cut(t + 0.2).handle.sub(cut(t - 0.2).handle)
     assert.ok(Math.abs(delta.x) > 0.5 && Math.abs(delta.y) < 0.12)
+  }
+})
+
+test('all cutting edges and crowns cross the sight line in their authored direction, at every quality', async () => {
+  const { swing, setStroke } = await import('../src/combat/weapons.js')
+  const before = state.quality
+  try {
+    for (const [slot, ids] of [
+      [0, ['cross', 'reverse', 'diagonal', 'rising', 'thrust', 'overhead', 'cleave']],
+      [2, ['swing', 'reverse', 'smash', 'diagonal', 'short', 'crush']],
+    ]) {
+      const { c, p, add } = setup()
+      c.slot = slot
+      const target = add()
+      p.pitch = 0
+      for (const [sequence, id] of ids.entries()) {
+        const a = { weapon: c.weapon(), t: 0, charged: sequence === ids.length - 1, combo: sequence % 3 }
+        setStroke(a, sequence)
+        assert.equal(a.stroke, id)
+        const apex = a.duration * a.peak
+        const edge = (t) => {
+          const s = swing(a, t)
+          return s.handle.clone().addScaledVector(s.direction, s.radius)
+        }
+        const point = edge(apex)
+        assert.ok(Math.hypot(point.x, point.y) < 1e-5)
+        const delta = edge(apex + 0.0001).sub(edge(apex - 0.0001))
+        const pose = swing(a, apex)
+        assert.ok(Math.abs(delta.length() / 0.0002 - pose.velocity) < 0.2, id)
+        assert.ok(delta.normalize().dot(pose.attackVector) > 0.999, id)
+        let zone
+        for (state.quality of ['ultraLow', 'low', 'medium', 'high']) {
+          const h = c.sweepHit(a, a.weapon)
+          assert.ok(h && h.actor === target, id)
+          assert.ok(h.dir.dot(delta) > 0.999)
+          if (zone) assert.equal(h.zone, zone)
+          zone = h.zone
+        }
+      }
+    }
+  } finally {
+    state.quality = before
+  }
+})
+
+test('the swept crown can catch an off-axis edge without striking through a wall', () => {
+  const { c, add, p, space } = setup()
+  c.slot = 2
+  p.pitch = 0
+  const target = add()
+  c.startAttack(c.weapon())
+  let glancing
+  for (let n = 1; n <= 45; n++) {
+    target.x = 0.01 * n
+    pose(target, 0, 0)
+    if (c.ai.closest(eyes(p), aim(p), 2.42)) continue
+    const h = c.sweepHit(c.attack, c.attack.weapon)
+    if (h) {
+      glancing = h
+      break
+    }
+  }
+  assert.ok(glancing?.actor === target)
+  c.attack.hits.clear()
+  space.box(0, 10, -0.6, 1, 2, 0.15, 'wall')
+  assert.ok(!c.sweepHit(c.attack, c.attack.weapon))
+})
+
+test('a miss has no hit feedback, a hit resists only the weapon and the aim returns to rest', () => {
+  for (const slot of [0, 2, 4])
+    for (const miss of [true, false]) {
+      const { c, add, p, run } = setup()
+      const sounds = []
+      const count = (e) => {
+        if (e.detail?.kind === 'melee') sounds.push(e.detail)
+      }
+      bus.addEventListener('sound', count)
+      try {
+        if (!miss) {
+          const target = add('blood', -1.37)
+          target.stun = 5
+        }
+        c.slot = slot
+        const angles = [p.yaw, p.pitch]
+        run(dt, 'Attack')
+        for (let n = 0; n < 80 && !c.attack.sampled; n++) run(dt)
+        assert.equal(sounds.length, Number(!miss))
+        assert.equal(c.hitstop > 0, !miss)
+        if (!miss) {
+          const t = c.attack.t,
+            worldTime = c.ai.time
+          run(0.016)
+          assert.equal(c.attack.t, t)
+          assert.ok(c.ai.time > worldTime)
+        }
+        run(1.75)
+        assert.deepEqual([p.yaw, p.pitch], angles)
+        const camera = new T.PerspectiveCamera()
+        c.feedback.apply(camera)
+        assert.ok(camera.position.length() < 0.0001 && Math.abs(camera.rotation.z) < 0.0001)
+        assert.equal(sounds.length, Number(!miss))
+      } finally {
+        bus.removeEventListener('sound', count)
+      }
+    }
+})
+
+test('held Beast combo hits once per marker, finishes, eases back and clears on death', () => {
+  for (const fps of [24, 30, 60, 120, 144]) {
+    const { c, p, held, add, run } = setup()
+    const victim = add('blood', -1.32)
+    victim.max = victim.health = 10000
+    p.pitch = -0.19
+    c.ai.tick = () => {}
+    const original = c.active
+    c.setBeastCheat(true)
+    const hits = [],
+      actions = new Set(),
+      strike = c.confirmHit.bind(c)
+    c.confirmHit = (h, w, dir) => {
+      assert.ok(!actions.has(c.attack))
+      actions.add(c.attack)
+      hits.push([w.index, w.finisher, dir])
+      strike(h, w, dir)
+    }
+    held.add('Attack')
+    run(dt, 'Attack')
+    let acc = 0
+    for (let frame = 0; frame < fps * 3 && hits.length < 6; frame++) {
+      acc += 1 / fps
+      while (acc >= dt) {
+        acc -= dt
+        c.tick(dt)
+      }
+    }
+    assert.deepEqual(
+      hits.map((h) => h[0]),
+      [0, 1, 2, 3, 4, 5],
+    )
+    assert.ok(
+      hits[4][1] && hits[2][2].x > 0.6 && hits[3][2].x < -0.6 && hits[4][2].y > 0.5 && hits[5][2].y < -0.5,
+    )
+    assert.ok(c.beastIntensity > 0 && c.beastIntensity <= 1 && !c.active)
+    held.delete('Attack')
+    run(4)
+    assert.equal(hits.length, 6)
+    assert.equal(c.beastIntensity, 0)
+    c.endLife()
+    assert.equal(c.active, original)
+    assert.ok(!p.beast && !c.attack && !c.beastTime && !c.contacts.latch && !c.beastPulse)
   }
 })

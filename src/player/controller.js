@@ -58,8 +58,8 @@ export class Controller {
       landingTime: 0,
       airScale: 1,
       onTerrain: false,
-      health: 100,
-      maxHealth: 100,
+      health: 175,
+      maxHealth: 175,
       savedHealth: null,
       flying: false,
       safeLanding: false,
@@ -67,6 +67,13 @@ export class Controller {
       boost: 0,
       wrap: 0,
       stamina: this.maxStamina,
+      dodgeTime: 0,
+      dodgeCooldown: 0,
+      dodgeSide: 0,
+      dodgeX: 0,
+      dodgeZ: 0,
+      pushX: 0,
+      pushZ: 0,
       ground: true,
       height: stand,
       eye: 1.62,
@@ -353,6 +360,11 @@ export class Controller {
     const key = (k) => input.down(k),
       tap = (k) => input.take(k)
     if (!key('KeyW')) this.releaseForward = false
+    const dodge = tap('KeyQ')
+    this.dodgeTime = Math.max(0, this.dodgeTime - dt)
+    this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt)
+    if (this.flying || this.ladder || this.mantle || this.hang)
+      this.pushX = this.pushZ = this.dodgeTime = 0
     const jump = tap('Space'),
       e = tap('KeyE'),
       w = key('KeyW') && !this.releaseForward,
@@ -413,6 +425,16 @@ export class Controller {
     const a = +w - +s,
       b = +key('KeyD') - +key('KeyA'),
       len = Math.max(1, Math.hypot(a, b))
+    if (dodge && b && this.ground && !jump && !this.inCar && !this.slide && !this.rolling &&
+        !this.leap && !this.dodgeCooldown && (this.beast || this.stamina >= 24)) {
+      this.dodgeSide = b
+      this.dodgeTime = 0.28
+      this.dodgeCooldown = 1
+      this.dodgeX = -this.fz * b
+      this.dodgeZ = this.fx * b
+      if (!this.beast) this.stamina -= 24
+      this.onDodge?.()
+    }
     if (this.stamina <= 0) this.exhausted = true
     if (this.stamina > 20) this.exhausted = false
     this.sprint = (key('ShiftLeft') || key('ShiftRight')) && a > 0 && !this.exhausted && this.height === stand
@@ -425,7 +447,8 @@ export class Controller {
     // Preserve speed measured along the surface, including diagonal traversals.
     const scale = this.ground ? 1 / Math.hypot(1, slope) : this.airScale
     const speed = (surfaceSpeed * scale) / len,
-      k = (this.ground ? 48 : 16) * dt
+      // Faster starts, direction changes and braking, without changing air control or flight.
+      k = (this.ground ? 48 * (this.beast ? 1.4 : 1) : 16) * dt
     if (this.leap) {
       this.leap.time += dt
       this.leap.buffer = jump ? 0.19 : Math.max(0, this.leap.buffer - dt)
@@ -482,10 +505,17 @@ export class Controller {
       emit('sound', 'jump')
     }
     // Sweep in substeps smaller than the capsule radius. Vertical motion tests the whole interval.
-    const n = Math.max(1, Math.ceil((Math.hypot(this.vx, this.vz) * dt) / 0.08))
+    // Integrate the same swept capsule for normal input, sidesteps and shockwaves.
+    const f = this.dodgeTime / .28
+    const burst = 18 * f * (2 - f) * scale
+    const vx = this.vx * (1 - f) + this.dodgeX * burst + this.pushX
+    const vz = this.vz * (1 - f) + this.dodgeZ * burst + this.pushZ
+    this.pushX *= Math.exp(-dt * 8)
+    this.pushZ *= Math.exp(-dt * 8)
+    const n = Math.max(1, Math.ceil((Math.hypot(vx, vz) * dt) / 0.08))
     for (let i = 0; i < n; i++) {
-      this.moveAxis('x', (this.vx * dt) / n)
-      this.moveAxis('z', (this.vz * dt) / n)
+      this.moveAxis('x', (vx * dt) / n)
+      this.moveAxis('z', (vz * dt) / n)
       this.vertical(dt / n)
     }
     const v = Math.hypot(this.vx, this.vz) / (terrainStep ? scale : 1)
@@ -496,5 +526,11 @@ export class Controller {
         emit('sound', { step: this.surface, intensity: crouch ? 0.38 : this.sprint ? 1 : 0.71 })
       }
     }
+  }
+  get dodging() {
+    return !this.inCar && !this.flying && this.dodgeTime > .09
+  }
+  get dodgeBank() {
+    return this.dodgeTime ? this.dodgeSide * Math.sin(Math.PI * this.dodgeTime / .28) : 0
   }
 }

@@ -21,8 +21,9 @@ function pin(h, s, t, out) {
   )
   const lift = Math.max(0, Math.sin(h.step) * s) * h.shimmy
   const tremor = h.age > 16 ? Math.min(1, (h.age - 16) * 0.4) : 0
-  const lip = b.board ? (b.lip ?? 0.04) - 0.012 : 0.055
-  const y = b.board ? timberTop(b, offset) : b.y + 0.068 + (b.deflection || 0)
+  // The ledge morph's finger pads are 33 mm above the local palm origin.
+  const lip = b.board ? (b.lip ?? 0.04) + 0.008 : 0.055
+  const y = b.board ? timberTop(b, offset) - 0.033 : b.y + 0.068 + (b.deflection || 0)
   out.set(
     b.x + b.ax * offset + b.nx * h.side * lip,
     y + lift * 0.083 + 0.002 * Math.sin(t * 43 + s) * tremor,
@@ -84,6 +85,7 @@ export function hangPose(a, p, c, camera, view) {
     hand.rotateY(s * (open * 0.38 + coil * 0.14))
     open = Math.max(open, 1 - f)
   }
+  a.ledgeGrip = h?.bar.board ? 1 - open : 0
   for (const d of a.digits) {
     d.rotation.y = s * (0.45 - 0.9 * open)
     d.children[0].rotation.y = s * (0.68 - 0.65 * open)

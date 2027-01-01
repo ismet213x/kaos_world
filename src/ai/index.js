@@ -190,7 +190,7 @@ export class AI {
         max = h.distance
       }
     }
-    return (!dead && this.encounters?.closest(origin, dir, max)) || best
+    return (!dead && this.encounters?.closest(origin, dir, max, skip)) || best
   }
   strike(h, direction, weapon) {
     if (h.actor.boss) return this.encounters.strike(h, direction, weapon)
@@ -227,7 +227,7 @@ export class AI {
   }
   hurt(d) {
     const p = this.p
-    if (p.flying || safeAt(p) || p.health <= 0) return
+    if (p.flying || p.dodging || safeAt(p) || p.health <= 0) return
     if (p.blocking && p.stamina >= 7 && d > 5) {
       p.stamina -= 7
       d *= 0.32
@@ -385,8 +385,13 @@ export class AI {
       : a.speed
     const runner = a.type === 'runner' && !a.crawler && !a.dead && Math.abs(a.y - this.p.y) < 1.4
     const gap = runner ? runnerGap : a.type === 'blood' ? 1.04 : 0.67
-    let dx = (pace * a.dir.x + a.push.x) * dt,
-      dz = (pace * a.dir.z + a.push.z) * dt
+    const drag = a.action?.name === 'leap' ? 2.8 : 5.4
+    const decay = Math.exp(-drag * dt)
+    // Integrate decaying impulse over the frame. A 30 Hz player should
+    // displace the same target as a 144 Hz player at the same contact speed.
+    const pushTime = a.rig.motion.melee && a.action?.name !== 'leap' ? (1 - decay) / drag : dt
+    let dx = pace * a.dir.x * dt + a.push.x * pushTime,
+      dz = pace * a.dir.z * dt + a.push.z * pushTime
     // Brake the closing component of a leap, keeping lateral motion and knockback.
     if (runner) {
       const x = this.p.x - a.x,
@@ -433,7 +438,7 @@ export class AI {
       if (a.vy < -3) a.landing = 1
       a.vy = 0
     }
-    a.push.multiplyScalar(Math.exp(-(a.action?.name === 'leap' ? 2.8 : 5.4) * dt))
+    a.push.multiplyScalar(decay)
     // Braking at striking distance is intentional, not a blocked path.
     if (runner && a.sight && Math.hypot(a.x - this.p.x, a.z - this.p.z) < runnerGap + 0.15) a.stuck = 0
     else if (a.speed > 0.5 && Math.hypot(a.x - beforeX, a.z - beforeZ) < a.speed * dt * 0.32) a.stuck += dt
@@ -451,8 +456,9 @@ export class AI {
     const max = maxHealth(a, n)
     a.health *= max / a.max
     a.max = max
-    for (const k of ['alert', 'aggro', 'stun', 'cool', 'think', 'trail', 'knock'])
+    for (const k of ['alert', 'aggro', 'stun', 'cool', 'think', 'trail', 'knock', 'carFall'])
       a[k] = Math.max(0, a[k] - dt)
+    if (a.carFall) a.stun = a.knock = a.carFall
     a.clutch = Math.max(0, a.clutch - dt * 5)
     a.twist = Math.max(0, a.twist - dt * 5)
     const blood = a.type === 'blood'

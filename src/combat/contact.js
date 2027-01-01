@@ -1,23 +1,21 @@
 import * as T from 'three'
-import { bladeRoll } from './weapons.js'
+import { swing } from './weapons.js'
 import { anchor } from './arrows.js'
 import { emit, state } from '../core/state.js'
 import { smooth } from '../core/config.js'
 import { visible } from './queries.js'
-import { knockOff } from '../ai/damage.js'
 
 const V = T.Vector3,
   up = new V(0, 1, 0),
   front = new V(0, 0, 1),
   pos = new V(),
   axis = new V()
-const correction = new V(),
-  eyeLine = new V(),
-  sideways = new V(),
+const tangent = new V(),
   turn = new T.Quaternion()
 const materials = new Map()
 const sheet = new T.PlaneGeometry()
-const limit = () => (state.quality === 'ultraLow' ? 8 : state.quality === 'low' ? 14 : 32)
+const limit = () =>
+  state.quality === 'ultraLow' ? 8 : state.quality === 'low' ? 14 : state.quality === 'high' ? 40 : 28
 
 // Small alpha masks shared by the whole pool. The centre is always at the hit.
 function stain(kind) {
@@ -98,16 +96,19 @@ export class ContactFX {
     this.end()
     while (this.marks.length) this.releaseMark(0)
   }
-  mark(h, dir, profile, combo) {
+  mark(h, dir, profile) {
     if (!state.gore || h.actor.missing[h.zone]) return
     while (this.marks.length >= limit()) this.releaseMark(0)
     const s = tracked(h),
       mat = stain(profile.type)
-    const mesh = (s.node = this.spare.pop() || new T.Mesh(sheet, mat))
-    mesh.material = mat
+    const mesh = (s.node = this.spare.pop() || new T.Mesh(sheet, mat.clone()))
+    mesh.material.map = mat.map
+    mesh.material.opacity = 1
     const normal = h.normal || axis.copy(dir).negate()
     mesh.quaternion.setFromUnitVectors(front, normal)
-    mesh.rotateZ(combo % 2 ? 0.63 : -0.63)
+    // Use the strike tangent in the surface plane, including backhand cuts.
+    tangent.copy(dir).applyQuaternion(turn.copy(mesh.quaternion).invert())
+    mesh.rotateZ(Math.atan2(tangent.y, tangent.x) + (Math.random() - 0.5) * 0.16)
     const size = (h.zone === 'head' ? 0.093 : 0.135) * (0.84 + 0.16 * profile.power)
     mesh.scale.set(size, profile.type === 'slash' ? size * 0.43 : size, 1)
     s.localRotation = s.bone.getWorldQuaternion(new T.Quaternion()).invert().multiply(mesh.quaternion)
@@ -118,7 +119,7 @@ export class ContactFX {
   }
   begin(c, h, w, dir, profile) {
     if (h.actor.boss || h.actor.missing[h.zone]) return
-    this.mark(h, dir, profile, c.attack?.combo || 0)
+    this.mark(h, dir, profile)
     if (!profile.catch || !c.attack || c.p.flying) return
     const model = c.model.models[c.slot]
     if (!model || model !== c.model.models[w.id === 'mace' ? 2 : 0]) return
@@ -135,23 +136,29 @@ export class ContactFX {
       const box = new T.Box3().setFromObject(art, true)
       const length = box.max.y - box.min.y
       art.scale.setScalar(0.755 / length)
-      this.weapons.set(key, { art, tip: box.max.y * art.scale.y })
+      const node = new T.Group()
+      node.name = 'meleeContact'
+      this.weapons.set(key, { art, node, tip: box.max.y * art.scale.y })
     }
-    const { art, tip } = this.weapons.get(key)
-    const node = (s.node = new T.Group())
-    node.name = 'meleeContact'
+    const { art, node, tip } = this.weapons.get(key)
+    s.node = node
     node.add(art)
     art.visible = true
-    art.position.y = timing.depth - tip
+    art.position.set(0, timing.depth - tip, 0)
     const ray = c.direction()
-    // Keep most of the handle on the near side, angling it into the swing.
-    const side = c.attack.combo === 1 ? -1 : 1
-    const entry = ray.clone().lerp(dir, profile.mace ? 0.71 : 0.91)
-    entry.y += profile.mace ? 0.61 : 0.31 + side * 0.105
-    if (h.normal) entry.addScaledVector(h.normal, profile.mace ? -0.31 : -0.115)
-    entry.normalize()
+    const hitPose = swing(c.attack, c.attack.duration * (c.attack.peak ?? 0.4))
+    const entry = hitPose.direction
+    // Use the same shaft and bevel as the animated strike in the world lens.
+    // Never align the shaft to the impact vector: slashes travel edge-first.
     node.quaternion.setFromUnitVectors(up, entry)
-    node.rotateY(profile.mace ? side * 1.07 : bladeRoll(c.attack.combo))
+    node.rotateY(hitPose.roll)
+    if (c.camera && c.camera.position.distanceTo(c.origin()) < 0.45)
+      node.quaternion.premultiply(c.camera.quaternion)
+    else node.quaternion.premultiply(turn.setFromUnitVectors(front, axis.copy(ray).negate()))
+    entry.copy(up).applyQuaternion(node.quaternion)
+    const slide = dir.clone().applyQuaternion(turn.copy(node.quaternion).invert())
+    slide.y = 0
+    if (c.attack.stroke === 'thrust') slide.multiplyScalar(0)
     s.localRotation = s.bone.getWorldQuaternion(new T.Quaternion()).invert().multiply(node.quaternion)
     Object.assign(s, {
       art,
@@ -159,7 +166,7 @@ export class ContactFX {
       tip,
       timing,
       entry,
-      side,
+      slide,
       entryRotation: node.quaternion.clone(),
       start: ray,
       slot: c.slot,
@@ -173,7 +180,6 @@ export class ContactFX {
     this.latch = s
     this.scene.add(node)
     model.group.visible = false
-    if (state.gore) c.fx.puff(h.point, 0x852025, profile.full ? 12 : 5, dir, 0.014, 0.26, 8, 'drop')
   }
   end(c, eject = false) {
     const s = this.latch
@@ -189,24 +195,22 @@ export class ContactFX {
         s.node.position,
         0x84121b,
         s.full ? 14 : 5,
-        axis.copy(s.entry).negate(),
+        axis
+          .copy(s.entry)
+          .negate()
+          .addScaledVector(tangent.copy(s.slide).applyQuaternion(s.node.quaternion), 0.68)
+          .normalize(),
         0.016,
         0.31,
         8,
         'drop',
       )
-      if (s.dead && s.zone === 'head' && !s.actor.missing.head) {
-        // The knees have already started buckling while the weapon was lodged.
-        s.actor.immediateCollapse = true
-        knockOff(s.actor, 'head', s.entry, c.fx, true)
-        c.lootWorld.stats.limbs++
-        c.severKick = 0.18
-      }
     }
     emit('sound', s.full ? 'tear' : 'pluck')
     c.shake = Math.max(c.shake, s.full ? 0.135 : 0.061)
     s.attack.extracted = true
-    c.model.pullback = 0.095
+    c.model.pullback = s.mace ? 0.119 : 0.079
+    c.model.pullbackDuration = c.model.pullback
   }
   alignToPose() {
     // The render pose can advance after the simulation has resolved a hit.
@@ -218,6 +222,7 @@ export class ContactFX {
     for (let i = this.marks.length - 1; i >= 0; i--) {
       const m = this.marks[i]
       if (!state.gore || !present(c, m) || (m.age += dt) > 45 || i >= limit()) this.releaseMark(i)
+      else if (m.age > 39) m.node.material.opacity = smooth((45 - m.age) / 6)
     }
     const s = this.latch
     if (!s) return
@@ -249,40 +254,15 @@ export class ContactFX {
       this.end(c, true)
       return
     }
-    const lift = smooth((age - tm.pull) / (tm.end - tm.pull))
-    const tug = smooth(
-      (age - (s.full && s.mace ? 0.165 : tm.stop)) / (tm.pull - (s.full && s.mace ? 0.165 : tm.stop)),
-    )
-    s.draw = lift
-    s.actor.snag = tug * (1 - lift) * (s.full ? 1 : 0.54)
-    if (!s.mace) {
-      // Keep the edge planted as the victim turns. Lever sideways, then
-      // draw the cutting edge free on a short curve toward the shoulder.
-      const lever = s.actor.snag
-      const flick = Math.sin(Math.PI * lift)
-      s.node.quaternion.slerp(s.entryRotation, 0.82)
-      s.node.rotateZ(s.side * (0.17 * lever - 0.21 * flick))
-      s.node.rotateY(s.side * (0.09 * lever - 0.14 * lift))
-      s.node.rotateX(-0.09 * lever + 0.12 * flick)
-      s.art.position.y = tm.depth - s.tip - (tm.depth + 0.082) * lift
-      return
-    }
-    s.art.position.y = tm.depth - s.tip - (tm.depth + 0.13) * lift
-    // Keep the handle in the player's grasp even when the contact bone whips sideways.
-    s.node.rotateX((s.full ? 0.112 : 0.065) * s.actor.snag)
-    s.node.rotateZ(-0.12 * lift)
-    const expected = axis.copy(up).applyQuaternion(s.node.quaternion)
-    const bend = expected.angleTo(s.entry)
-    correction
-      .copy(s.entry)
-      .lerp(expected, Math.min(1, 0.22 / Math.max(0.001, bend)))
-      .normalize()
-    // Keep the two points on the shaft distinct on screen even as the victim recoils.
-    eyeLine.subVectors(s.node.position, eye).normalize()
-    sideways.crossVectors(eyeLine, up).normalize()
-    if (s.entry.dot(sideways) > 0) sideways.negate()
-    const clearance = 0.44
-    correction.addScaledVector(sideways, Math.min(0, -clearance - correction.dot(sideways))).normalize()
-    s.node.quaternion.premultiply(turn.setFromUnitVectors(expected, correction))
+    const withdraw = smooth((age - tm.pull) / (tm.end - tm.pull))
+    const tug = smooth((age - tm.stop) / (tm.pull - tm.stop))
+    s.draw = withdraw
+    s.actor.snag = tug * (1 - withdraw) * (s.full ? 1 : 0.54)
+    // Let the target drag the weapon a little, but do not inherit the head's
+    // entire flinch. Draw along the incoming cut instead of levering upward.
+    s.node.quaternion.slerp(s.entryRotation, s.mace ? 0.76 : 0.84)
+    const drag = (s.mace ? 0.014 : 0.033) * tug + (s.mace ? 0.043 : 0.117) * withdraw
+    s.art.position.copy(s.slide).multiplyScalar(drag)
+    s.art.position.y = tm.depth - s.tip - (tm.depth + (s.mace ? 0.087 : 0.042)) * withdraw
   }
 }

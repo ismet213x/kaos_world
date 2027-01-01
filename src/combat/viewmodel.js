@@ -13,8 +13,9 @@ import { alignFist, connectWrist, seatGrip } from './wrist.js'
 import { korHand, poseKor } from './kor.js'
 import { joint } from '../ai/shapes.js'
 import { V } from './queries.js'
+import { firearmMounts } from './weaponScans.js'
 import { flexBow } from './rangedModels.js'
-import { weaponSlots, swing } from './weapons.js'
+import { weaponSlots, swing, bladeMount } from './weapons.js'
 const rounded = new RoundedBoxGeometry(1, 1, 1, 3, 0.375),
   ball = new T.SphereGeometry(0.5, 15, 10),
   taper = new T.CylinderGeometry(0.46, 0.54, 1, 14)
@@ -78,7 +79,10 @@ function arm(scene, grip, s, mt) {
     stains.push(streak)
   }
   const sleeve = fore.children.map((mesh) => ({ mesh, y: mesh.position.y, scale: mesh.scale.clone() }))
-  const result = { hand, wrist, fore, digits, thumb, stains, s, sleeve }
+  const upper = piece(scene, taper, mt.sleeve, 0, 0, 0, 0.148, 1, 0.144)
+  const elbow = piece(scene, ball, mt.sleeve, 0, 0, 0, 0.154, 0.151, 0.15)
+  upper.visible = elbow.visible = false
+  const result = { hand, wrist, fore, digits, thumb, stains, s, sleeve, upper, elbow }
   korHand(result, mt)
   return result
 }
@@ -92,25 +96,9 @@ function weaponModel(parent, w, index, mt) {
   }
   if (model) {
     group.add(model)
-    if (index === 3) model.rotation.y = Math.PI / 2
-    else {
-      model.position.y = [0.083, 0.206, 0.017][index]
-      model.rotation.y = [1.15, 0.31, 0][index]
-      if (index === 2) {
-        model.scale.setScalar(1.12)
-        // The crown is the outermost contact on the original ornate mace.
-        const spike = new T.ConeGeometry(0.014, 0.064, 7)
-        const iron = finish(0x645953, 0.48)
-        iron.metalness = 0.64
-        for (let n = 0; n <= 8; n++) {
-          const angle = (Math.PI * n) / 4
-          const normal = n === 8 ? new V(0, 1, 0) : new V(Math.cos(angle), 0.35, Math.sin(angle)).normalize()
-          const tip = new T.Mesh(spike, iron)
-          tip.position.set(0, 0.548, 0).addScaledVector(normal, 0.066)
-          tip.quaternion.setFromUnitVectors(up, normal)
-          group.add(tip)
-        }
-      }
+    if (index !== 3) {
+      if (index === 1) model.position.y = 0.206
+      model.rotation.y = [bladeMount, 0.31, 0][index]
       model.traverse((o) => {
         if (!o.isMesh) return
         const mat = (o.material = o.material.clone())
@@ -165,9 +153,8 @@ export class ViewModel {
     this.nocked = weapons.arrow?.clone() ?? new T.Group()
     this.models[5].group.add(this.nocked)
     this.arms = [arm(this.scene, this.grip, 1, mt), arm(this.scene, this.grip, -1, mt)]
-    this.slide = this.models[3].group.getObjectByName('service_pistol_slide_a')
-    this.mag = this.models[3].group.getObjectByName('service_pistol_magazine_loaded')
-    this.muzzle = joint(this.grip, 0, 0.061, -0.174)
+    this.cylinder = this.models[3].group.getObjectByName('cylinder')
+    this.muzzle = joint(this.grip)
     const pixels = new Uint8Array(64 * 64 * 4)
     for (let i = 0; i < 4096; i++) {
       const x = ((i % 64) - 31.5) / 32,
@@ -219,7 +206,10 @@ export class ViewModel {
   pullback = 0
   lastGrip = new V()
   lastGripTurn = new T.Quaternion()
-  bladeScale = 1
+  arcPose = {}
+  previousGrip = new V()
+  previousTurn = new T.Quaternion()
+  contactScale = 1
   releaseGrip() {
     if (!this.lockRig.parent) return
     for (const a of this.arms) this.scene.add(a.hand, a.fore)
@@ -227,6 +217,7 @@ export class ViewModel {
   }
   reset() {
     this.releaseGrip()
+    this.catchPose = this.stroke = this.strokeAttack = null
     this.pullback = 0
     this.inertia = null
     this.sway.set(0, 0, 0)
@@ -243,7 +234,11 @@ export class ViewModel {
     this.raise = 1
   }
   update(dt, p, c, n, world, camera) {
-    const gripping = !!(p.hang || p.leap || p.mantle?.bar)
+    const opening = c.lootWorld?.opening
+    const searching = opening && opening.t < 1
+    const gripping = !!(p.hang || p.leap || p.mantle?.bar || searching)
+    // Match the world projection for the entire palm, not just its pivot.
+    this.camera.fov = searching || (p.hang || p.mantle?.bar)?.bar.board ? camera.fov : 61
     if (!gripping && this.wasGripping) this.raise = 0.84
     this.wasGripping = gripping
     const k = 1 - Math.exp(-dt * 14),
@@ -267,11 +262,12 @@ export class ViewModel {
     this.mt.leather.roughness = 0.7 - (c.dirt[i] || 0) * 0.19
     const recoil = c.recoil,
       load = c.reload ? 1 - c.reload / (c.shotgun ? shellTime : 1.46) : 0
-    const rack = Math.sin(clamp((load - 0.72) / 0.2) * Math.PI),
-      tilt = Math.sin(load * Math.PI)
+    const tilt = Math.sin(load * Math.PI)
     const cycle =
       c.shotgun && c.pumpReady > c.time ? pumpCurve(weaponSlots[6].duration - (c.pumpReady - c.time)) : 0
-    if (this.pump) this.pump.position.z = this.pumpRest + 0.128 * cycle
+    const pump = firearmMounts.shotgun,
+      mount = c.shotgun ? pump : firearmMounts.pistol
+    if (this.pump) this.pump.position.z = this.pumpRest + pump.travel * cycle
     this.shell.visible = c.shotgun && !gripping && load > 0.08 && load < 0.76
     const feed = smooth(load / 0.64) * (1 - smooth((load - 0.71) / 0.29))
     this.shell.position.set(-0.048 - 0.071 * (1 - feed), -0.154 + 0.156 * feed, -0.102 - 0.07 * feed)
@@ -282,7 +278,7 @@ export class ViewModel {
       o.group.visible = !p.beast && !gripping && i === j && !latch
       o.dirt.value = c.dirt[j]
     })
-    this.muzzle.position.set(0, c.shotgun ? 0.086 : 0.061, c.shotgun ? -0.715 : -0.174)
+    this.muzzle.position.set(0, mount.bore, mount.muzzle)
     if (c.bow) {
       const d = c.drawAmount
       const bow = this.models[i].group.children[0]
@@ -299,8 +295,14 @@ export class ViewModel {
         flame.material.opacity = Math.sqrt(burn)
         flame.material.rotation = 23 * c.time + 7 * flame.position.z
       }
-    if (this.slide) this.slide.position.x = 0.0302 - 0.037 * (recoil + rack)
-    if (this.mag) this.mag.position.y = -0.223 * Math.sin(clamp((load - 0.11) / 0.58) * Math.PI)
+    const openCylinder = smooth((load - 0.08) / 0.17) * (1 - smooth((load - 0.69) / 0.17))
+    if (this.cylinder) {
+      this.cylinder.position.x = -0.051 * openCylinder
+      this.cylinder.position.y = 0.058 - 0.013 * openCylinder
+      this.cylinder.rotation.z =
+        Math.PI * 2 * smooth((load - 0.23) / 0.47) +
+        ((weaponSlots[3].magazine - (i === 3 ? c.ammo : 0) - recoil) * Math.PI) / 3
+    }
     const dyaw = clamp((p.yaw - this.lastYaw) * 0.29, -0.063, 0.063),
       dp = clamp((p.pitch - this.lastPitch) * 0.26, -0.052, 0.052)
     this.lastYaw = p.yaw
@@ -330,7 +332,16 @@ export class ViewModel {
     const rise = jump * clamp(this.airVelocity / 6),
       fall = jump * clamp(-this.airVelocity / 6)
     const g = this.grip
-    const strike = c.attack && !fists ? swing(c.attack) : null
+    const stroke = c.attack && (i === 0 || i === 2)
+    const strike = c.attack && !fists ? swing(c.attack, c.attack.t, stroke ? this.arcPose : undefined) : null
+    if (stroke && (c.attack !== this.strokeAttack || this.stroke !== c.attack.stroke)) {
+      this.previousGrip.copy(g.position)
+      this.previousTurn.copy(g.quaternion)
+      this.linkTime = c.attack.t
+      this.blendFromLast = c.attack.linked || c.attack === this.strokeAttack
+    }
+    this.strokeAttack = stroke ? c.attack : null
+    this.stroke = c.attack?.stroke
     if (!fists) {
       g.position.set(
         gun ? 0.137 : heavy ? 0.244 : 0.247,
@@ -338,19 +349,14 @@ export class ViewModel {
         gun ? -0.455 : heavy ? -0.565 : -0.494,
       )
       const dir = vec.set(heavy ? 0.38 : 0.34, 1, heavy ? -1.11 : -0.91).normalize()
-      if (c.attack) {
+      if (c.attack && !stroke) {
         const { direction, blend, f } = strike
-        const active = blend
-        dir.lerp(direction, active).normalize()
-        if (strike.handle) g.position.lerp(strike.handle, blend)
-        else {
-          // The striking edge crosses the sight line at the apex.
-          const extent = i === 1 ? 0.864 : 0.535
-          const peak = Math.sin(f * Math.PI) ** 2
-          const x = mix(direction.x * 0.4, -extent * direction.x, peak)
-          const y = mix(direction.y * 0.31 - 0.115, -extent * direction.y, peak)
-          g.position.lerp(pos.set(x, y, -0.48 - 0.12 * peak), blend)
-        }
+        dir.lerp(direction, blend).normalize()
+        const extent = i === 1 ? 0.864 : 0.535
+        const peak = Math.sin(f * Math.PI) ** 2
+        const x = mix(direction.x * 0.4, -extent * direction.x, peak)
+        const y = mix(direction.y * 0.31 - 0.115, -extent * direction.y, peak)
+        g.position.lerp(pos.set(x, y, -0.48 - 0.12 * peak), blend)
       }
       if (gun)
         g.rotation.set(
@@ -362,7 +368,7 @@ export class ViewModel {
       else {
         dir.lerp(pos.set(-0.93, 0.43, -0.26), this.block).normalize()
         g.quaternion.setFromUnitVectors(up, dir)
-        if (strike)
+        if (strike && !stroke)
           g.rotateY(
             strike.blend *
               (strike.roll ?? (c.attack.combo === 1 ? -0.87 : 0.75) * Math.sin(strike.f * Math.PI)),
@@ -392,8 +398,8 @@ export class ViewModel {
         g.rotateX(0.16 * rise - 0.22 * fall)
       }
       if (gun && c.zoom) {
-        // Align the sights with the camera ray, retaining the slide and shot impulse.
-        g.position.lerp(pos.set(0, -0.084 + recoil * 0.013, -0.335 + recoil * 0.043), c.zoom)
+        // Align the sights with the camera ray, retaining the shot impulse.
+        g.position.lerp(pos.set(0, -mount.sight + recoil * 0.013, -0.335 + recoil * 0.043), c.zoom)
         g.quaternion.slerp(
           orientation.setFromEuler(angle.set(0.16 * recoil, 0, recoil * c.twist * 0.4, 'YXZ')),
           c.zoom,
@@ -417,7 +423,7 @@ export class ViewModel {
       } else if (c.shotgun) {
         g.position.set(
           0.165 * (1 - c.zoom),
-          -0.178 + 0.081 * c.zoom - this.drop * 0.58 - equip * 0.5,
+          mix(-0.178, -pump.sight, c.zoom) - this.drop * 0.58 - equip * 0.5,
           -0.365 + 0.054 * c.zoom,
         )
         const free = 1 - c.zoom,
@@ -445,44 +451,60 @@ export class ViewModel {
       if (p.wrap > 0) g.position.y -= 0.31 * Math.sin((Math.PI * p.wrap) / 0.85)
     }
     carryMotion(this, p, c, dt, gripping || fists)
-    if (strike?.handle && !latch) {
-      // Cancel remaining guard, sprint and bob offsets only as the edge
-      // crosses the sight line, then ease back into the carry animation.
-      const cut = Math.sin(strike.f * Math.PI) ** 2
-      g.position.lerp(strike.handle, cut)
-      orientation.setFromUnitVectors(up, strike.direction)
-      orientation.multiply(bladeTwist.setFromAxisAngle(up, strike.roll))
-      g.quaternion.slerp(orientation, cut)
+    if (stroke && !latch) {
+      // Swing in grip space, independent of stride and bob. A queued stroke
+      // starts from the previous follow-through, including a held charge.
+      g.position.lerp(strike.handle, strike.blend)
+      vec.copy(up).applyQuaternion(g.quaternion).lerp(strike.direction, strike.blend).normalize()
+      orientation.setFromUnitVectors(up, vec)
+      orientation.multiply(bladeTwist.setFromAxisAngle(up, strike.roll * strike.blend))
+      if (strike.blend === 1) g.quaternion.copy(orientation)
+      else g.quaternion.slerp(orientation, smooth(strike.blend * 4))
+      if (this.blendFromLast) {
+        const mixTime = Math.min(
+          i === 2 && !c.attack.charged ? 0.104 : 0.066,
+          (c.attack.peak ?? 0.4) * c.attack.duration - this.linkTime,
+        )
+        const remain = mixTime > 0 ? 1 - smooth((c.attack.t - this.linkTime) / mixTime) : 0
+        g.position.lerp(this.previousGrip, remain)
+        g.quaternion.slerp(this.previousTurn, remain)
+      }
     }
     this.models[0].group.scale.setScalar(1)
+    this.models[2].group.scale.setScalar(1)
+    let gripScale = 1
     if (latch && camera) {
-      // Project the actual clone handle through the world lens, then compensate
-      // for the shorter viewmodel lens. The weapon itself never changes cameras.
+      // Reproject both the shaft and the hilt through the shorter hand lens.
+      // The two grip sockets then follow the same projected line, even during
+      // FOV changes. Keep the hands and their parent transforms unscaled.
       latch.node.updateMatrixWorld(true)
       latch.art.getWorldPosition(pos)
-      if (!latch.mace) {
-        camera.worldToLocal(pos)
-        const k = Math.tan((this.camera.fov * Math.PI) / 360) / Math.tan((camera.fov * Math.PI) / 360)
-        g.position.z = clamp(pos.z, -0.89, -0.51)
-        this.bladeScale = clamp((k * g.position.z) / Math.min(-0.18, pos.z), 0.4, 1.04)
-        pos.applyMatrix4(camera.projectionMatrix)
-      } else pos.project(camera)
-      const span = -g.position.z * 0.59
-      g.position.x = clamp(pos.x, -0.84, 0.84) * span * camera.aspect
-      g.position.y = clamp(pos.y, -0.84, 0.84) * span
-      if (latch.mace) g.position.z += 0.058 * latch.draw
+      camera.worldToLocal(pos)
+      const k = Math.tan((this.camera.fov * Math.PI) / 360) / Math.tan((camera.fov * Math.PI) / 360)
+      const z = clamp(pos.z, -0.812, -0.472)
+      const factor = z / Math.min(-0.18, pos.z)
+      g.position.set(clamp(pos.x * k * factor, -0.48, 0.48), clamp(pos.y * k * factor, -0.38, 0.33), z)
       latch.node.getWorldQuaternion(orientation)
       g.quaternion.copy(camera.quaternion).invert().multiply(orientation)
+      vec.copy(up).applyQuaternion(g.quaternion)
+      pos.set(vec.x * k, vec.y * k, vec.z)
+      gripScale = this.contactScale = clamp(pos.length() * factor * latch.art.scale.y, 0.46, 1.08)
+      g.quaternion.premultiply(bladeTwist.setFromUnitVectors(vec, pos.normalize()))
       this.lastGrip.copy(g.position)
       this.lastGripTurn.copy(g.quaternion)
-    } else if (this.pullback && c.attack?.extracted) {
+      this.catchPose = c.attack
+    } else if (this.pullback && c.attack?.extracted && this.catchPose === c.attack) {
       this.pullback = Math.max(0, this.pullback - dt)
-      const amount = smooth(this.pullback / 0.095)
-      if (i === 0) this.models[0].group.scale.setScalar(mix(1, this.bladeScale, amount))
+      const amount = smooth(this.pullback / this.pullbackDuration)
+      gripScale = mix(1, this.contactScale, amount)
+      this.models[i].group.scale.setScalar(gripScale)
       g.position.lerp(this.lastGrip, amount)
       g.quaternion.slerp(this.lastGripTurn, amount)
-      g.position.z += 0.044 * Math.sin(amount * Math.PI)
-    } else this.pullback = 0
+      g.position.z += 0.028 * Math.sin(amount * Math.PI)
+    } else {
+      this.pullback = 0
+      this.catchPose = null
+    }
     const wrapping = Math.sin((Math.PI * (p.wrap || 0)) / 0.85)
     for (const a of this.arms) {
       const right = a.s === 1
@@ -501,7 +523,8 @@ export class ViewModel {
         d.children[0].rotation.y = 0
       }
       a.thumb.rotation.set(0, 0, 0)
-      if (gripping) hangPose(a, p, c, camera, this.camera)
+      if (searching) opening.hand(a,camera)
+      else if (gripping) hangPose(a, p, c, camera, this.camera)
       else if (fists) guardPose(a, this, p, c, step)
       else if (!right && wrapping > 0) {
         a.hand.position.set(-0.21 + 0.24 * wrapping, -0.39 + 0.258 * wrapping, -0.37)
@@ -530,36 +553,41 @@ export class ViewModel {
         a.hand.position.set(
           -0.006 - 0.047 * tilt + 0.017 * feed,
           -0.014 - 0.124 * tilt + 0.117 * feed,
-          -0.37 + 0.128 * cycle + 0.212 * feed,
+          pump.fore + pump.travel * cycle + 0.29 * feed,
         )
         a.hand.rotation.set(1.23 - 0.41 * feed, 0.18, 0.67 - 1.14 * feed)
         for (const digit of a.digits) digit.children[0].rotation.y = -0.77 + 0.54 * feed
       } else if (right) {
-        a.hand.position.set(0, heavy && strike ? 0.03 * strike.f * strike.blend : 0, 0)
+        a.hand.position.set(0, i === 1 && strike ? 0.03 * strike.f * strike.blend : 0, 0)
         if (gun) {
           if (c.shotgun) {
             a.hand.position.set(0, -0.009, 0.035)
             a.hand.rotation.set(-0.26, 0, 0.64)
             for (const d of a.digits) d.children[0].rotation.y = 0.74
           }
-          if (!c.shotgun) a.hand.position.set(0.007, -0.015, 0.039)
+          if (!c.shotgun) {
+            a.hand.position.set(-0.008, -0.008, 0.048)
+            a.hand.rotation.set(-0.21, 0.11, -0.21)
+          }
           a.digits[0].rotation.y = -0.58
           a.digits[0].children[0].rotation.y = 0.42
         } else for (const d of a.digits) d.children[0].rotation.y = i === 0 ? 0.23 : i === 2 ? 0.145 : 0.06
       } else if (heavy) {
         a.hand.position.set(
           0,
-          (i === 1 ? 0.26 : 0.165) + (strike ? 0.041 * Math.sin(strike.f * Math.PI) : 0),
+          i === 1
+            ? 0.26 + (strike ? 0.041 * Math.sin(strike.f * Math.PI) : 0)
+            : Math.max(0.114, 0.165 * gripScale),
           0,
         )
         a.hand.rotation.y = 0.44 + (strike ? strike.f * 0.42 * strike.blend : 0)
       } else if (gun) {
         a.hand.position.set(
-          -0.008 - rack * 0.028,
-          -0.023 + 0.095 * rack - 0.23 * Math.sin(clamp((load - 0.06) / 0.65) * Math.PI),
-          0.023,
+          -0.009 - 0.065 * openCylinder,
+          -0.029 + 0.075 * openCylinder - 0.17 * Math.sin(clamp((load - 0.09) / 0.36) * Math.PI),
+          0.029 - 0.059 * openCylinder,
         )
-        a.hand.rotation.y = 0.33
+        a.hand.rotation.set(-0.19, 0.23 + 0.28 * openCylinder, 0.26)
       } else {
         const pump = this.run * speed * (0.5 - 0.5 * Math.sin(p.walk))
         const lift = Math.max(jump, this.block, strike?.blend || 0)
@@ -580,7 +608,7 @@ export class ViewModel {
       for (let j = 0; j < a.stains.length; j++)
         a.stains[j].visible = state.gore && c.dirt[i] * a.stains.length > j
       if (right && (c.shotgun || c.bow) && !gripping) a.thumb.rotation.set(0, -0.35, 0.25)
-      handMotion(this, p, c, a)
+      if (!searching) handMotion(this, p, c, a)
       if (!right && !gripping) {
         const nudge = Math.sin(Math.PI * clamp((p.reachTime || 0) / 0.32))
         const pull = p.mantle ? Math.sin(Math.PI * clamp(p.mantle.t / p.mantle.time)) : 0
@@ -601,6 +629,9 @@ export class ViewModel {
           (p.stamina < 30 ? 0.006 * Math.sin(c.time * 37) : 0)
         : 0
       base.set(a.s * 0.34, -0.411 + shrug, -0.038)
+      if (i === 3 && !gripping) {
+        base.set(a.s * 0.134, -0.278, -0.035)
+      }
       if (c.shotgun && !gripping) {
         if (right) base.set(0.248, -0.345, 0.088)
         else base.set(-0.234, -0.48, -0.078)
@@ -610,21 +641,16 @@ export class ViewModel {
         base.set(0.24, -0.32, 0.095)
       }
       if (locked) gripWorld(a, c, camera)
-      if (latch && camera && parent === g) {
-        // Project both handle contact points independently (the off-hand is
-        // farther down the shaft). Retain a little space for finger thickness.
-        pos
-          .set(0, right ? 0 : 0.165, 0)
-          .applyMatrix4(latch.art.matrixWorld)
-          .project(camera)
-        const z = g.position.z - (right ? 0 : 0.088)
-        const span = -z * 0.59
-        pos.set(clamp(pos.x, -0.84, 0.84) * span * camera.aspect, clamp(pos.y, -0.84, 0.84) * span, z)
-        g.worldToLocal(pos)
-        a.hand.position.copy(pos)
+      if (stroke && parent === g && !gripping) {
+        // The elbow trails the hand, then extends from the shoulder through
+        // contact. Let the grip solver handle the last few degrees of flex.
+        const drive = strike.blend * Math.sin(Math.PI * strike.f)
+        base.x += 0.33 * strike.blend * (g.position.x - a.s * 0.23)
+        base.y += strike.blend * (0.26 * (g.position.y + 0.18) + 0.044 * drive)
+        base.z -= drive * (right ? 0.129 : 0.156)
       }
       if (!gripping && !p.ladder) {
-        if (parent === g) seatGrip(a, base, this.airPose, i < 3)
+        if (parent === g) seatGrip(a, base, this.airPose, i < 3, i === 0 || i === 2)
         else alignFist(a, base, this.airPose)
       }
       const end = a.wrist.getWorldPosition(pos)
@@ -640,6 +666,18 @@ export class ViewModel {
         sleeve.mesh.position.y = 0.087 + ((sleeve.y - 0.087) * length) / 0.304
         sleeve.mesh.scale.copy(sleeve.scale).multiplyScalar(a.hand.scale.x)
         sleeve.mesh.scale.y = (sleeve.scale.y * length) / 0.304
+      }
+      // Overhead wind-ups may bring a bent elbow into view. Continue the
+      // sleeve around that joint to the shoulder behind the camera plane.
+      const lifted = parent === g && (i === 0 || i === 2) && !gripping && !locked
+      a.upper.visible = a.elbow.visible = lifted && base.z < -0.04 && base.y > base.z * 0.63 - 0.13
+      if (a.upper.visible) {
+        a.elbow.position.copy(base)
+        const shoulder = pos.set(a.s * 0.363, -0.39, 0.065)
+        a.upper.position.lerpVectors(shoulder, base, 0.5)
+        shoulder.sub(base)
+        a.upper.scale.y = shoulder.length()
+        a.upper.quaternion.setFromUnitVectors(up, shoulder.normalize())
       }
       if (locked) v.applyQuaternion(camera.quaternion)
       connectWrist(a, v, length, this.beastWeight)

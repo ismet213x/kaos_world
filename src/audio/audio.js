@@ -1,4 +1,5 @@
 import { combatSound } from './combat.js'
+import { beastAudio, meleeSound } from './melee.js'
 import { bus, state } from '../core/state.js'
 export class AudioEngine {
   hearing = 0
@@ -85,6 +86,10 @@ export class AudioEngine {
     touch(freq, surface === 'grass' ? 0.019 : 0.016, 0.029, 0.123, 'bandpass')
   }
   play(id) {
+    if (id === 'beastOn' || id === 'beastOff' || id.kind === 'swing' || id.kind === 'melee')
+      return meleeSound(this, id)
+    if (typeof id === 'string' && id.startsWith('swing'))
+      return meleeSound(this, { kind: 'swing', weapon: 'fists', heavy: id === 'swing3' })
     if (id === 'bloodRoar') {
       const started = this.ctx.currentTime
       this.roar.then((buffer) => {
@@ -161,6 +166,7 @@ export class AudioEngine {
   tick(distance, dt, combat) {
     if (!this.ctx) return
     const active = state.mode === 'play' && combat?.p.beast
+    beastAudio(this, combat, active && state.volume > 0)
     this.hearing += ((active ? 1 : 0) - this.hearing) * (1 - Math.exp(-dt * 7))
     if (active && state.volume > 0) this.nearbySteps(combat)
     this.master.gain.setTargetAtTime(

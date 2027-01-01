@@ -146,7 +146,7 @@ export function skinHit(a, instance, origin, direction, limit) {
     mesh.boundingSphere.center.set(a.x, a.y + 0.8, a.z)
     mesh.boundingSphere.radius = 2.8
     hits.length = 0
-    if (a.type === 'blood') castCells(mesh)
+    if (a.type === 'blood' || a.rig.model === 'human') castCells(mesh)
     else mesh.raycast(ray, hits)
     for (const h of hits) {
       if (h.distance >= ray.far) continue
@@ -173,7 +173,6 @@ const lining = new T.MeshStandardMaterial({
   color: 0x491219,
   side: T.DoubleSide,
   roughness: 0.72,
-  flatShading: true,
 })
 const cuffs = new WeakMap()
 function layers(material) {
@@ -303,6 +302,7 @@ export function freezeSection(mesh, material, zone, local, parent, distal) {
   const index = g.index.array,
     uv = g.attributes.uv
   const vertices = [],
+    colors = [],
     coords = [],
     triangles = [],
     remap = new Map()
@@ -315,6 +315,8 @@ export function freezeSection(mesh, material, zone, local, parent, distal) {
         remap.set(key, vertices.length / 3)
         mesh.getVertexPosition(key, point).applyMatrix4(local)
         vertices.push(point.x, point.y, point.z)
+        const color = g.attributes.color
+        if (material.vertexColors && color) colors.push(color.getX(key), color.getY(key), color.getZ(key))
         if (uv) coords.push(uv.getX(key), uv.getY(key))
       }
       triangles.push(remap.get(key))
@@ -323,6 +325,7 @@ export function freezeSection(mesh, material, zone, local, parent, distal) {
   if (!triangles.length) return
   const section = new T.BufferGeometry()
   section.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
+  if (colors.length) section.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   if (uv) section.setAttribute('uv', new T.Float32BufferAttribute(coords, 2))
   section.setIndex(triangles)
   section.computeVertexNormals()

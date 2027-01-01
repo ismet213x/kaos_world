@@ -3,6 +3,7 @@ import { buildLairs } from '../encounters/sites.js'
 import { lairs, towns, police, farms, random } from '../core/config.js'
 import { terrain, generate, roads, getTerrainHeight as H, nearRoad } from './terrain.js'
 import { details } from './details.js'
+import { buildFuelStops, onForecourt } from './fuelStops.js'
 import { Builder } from './builder.js'
 import { buildTowns, stations } from './buildings.js'
 const rng = random(773),
@@ -27,6 +28,10 @@ function streets(b) {
       for (const s of [-1, 1])
         b.beam(at(s * 4.1, -1.6, -0.017), at(s * 4.1, 1.6, -0.017), 0.095, 'plain', 0xb2aa94)
     const inTown = towns.some((p) => Math.hypot(x - p.x, z - p.z) < 64)
+    if (onForecourt(x,z,24)) {
+      prev = null
+      continue
+    }
     if (i % 17 === 0) {
       const p = at(-5.72),
         h = 10 + rng() * 2
@@ -137,7 +142,7 @@ function wilderness(b) {
       z = p.z + vegetation() * 86 - 43
     if (
       lairs.some((s) => Math.hypot(x - s.x, z - s.z) < 35) ||
-      nearRoad(x, z) < 7 ||
+      nearRoad(x, z) < 7 || onForecourt(x,z) ||
       [...towns, ...police, ...farms].some(
         (o) =>
           Math.max(Math.abs(o.x - x), Math.abs(o.z - z)) <
@@ -173,7 +178,7 @@ function wilderness(b) {
       y = H(x, z)
     if (
       lairs.some((s) => Math.hypot(x - s.x, z - s.z) < 35) ||
-      nearRoad(x, z) < 9 ||
+      nearRoad(x, z) < 9 || onForecourt(x,z) ||
       [...towns, ...police, ...farms].some(
         (p) =>
           Math.max(Math.abs(p.x - x), Math.abs(p.z - z)) <
@@ -260,6 +265,7 @@ export function region(scene) {
   skyline(b)
   details(b)
   buildLairs(b)
+  buildFuelStops(b)
   b.finish()
   return b
 }

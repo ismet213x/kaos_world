@@ -57,6 +57,28 @@ try {
     const { V } = await import('/src/combat/queries.js')
     const { surface } = await import('/src/ai/surfaces.js')
     const { sculpt } = await import('/src/ai/sculpt.js')
+    const { weapons, meshes } = await import('/src/core/assets.js')
+    const { firearmMounts } = await import('/src/combat/weaponScans.js')
+    const { Box3 } = await import('/tests/skinCheck.js')
+    for (const [id, name] of [
+      ['pistol', 'cylinder'],
+      ['shotgun', 'pump'],
+    ]) {
+      const part = weapons[id]?.getObjectByName(name)
+      if (!(part?.geometry.attributes.position.count > 300) || !part.material.map)
+        throw Error(id + ' hareketli parça')
+      const box = new Box3().setFromObject(weapons[id], true)
+      if (Math.abs(box.min.z - firearmMounts[id].muzzle) > 0.012) throw Error(id + ' namlu')
+    }
+    for (const [id, tip] of [
+      ['mace', 0.666],
+      ['machete', 0.561],
+    ]) {
+      const box = new Box3().setFromObject(weapons[id], true)
+      if (Math.abs(box.max.y - tip) > 0.015 || box.min.y > -0.06 || !weapons[id].children[0].material.map)
+        throw Error(id + ' sap')
+    }
+    if (!meshes.wreck?.[0].material.map) throw Error('Araç yüklenmedi')
     const ai = c.ai
     ai.spawnTimer = 99999
     ai.live = []
@@ -89,7 +111,15 @@ try {
         p.pitch = -0.055
         c.model.block = +(mode === 'guard')
         if (mode === 'jab' || mode === 'hook')
-          c.attack = { punch: true, combo: mode === 'jab' ? 0 : 3, arc: 0.8, drive: 1, coil: 0 }
+          c.attack = {
+            punch: true,
+            combo: mode === 'jab' ? 0 : 3,
+            weapon: punches[mode === 'jab' ? 0 : 3],
+            arc: 0.8,
+            drive: 1,
+            coil: 0,
+            retract: 0,
+          }
         return
       }
       if (typeof mode === 'number') {
@@ -173,10 +203,27 @@ try {
           ai.live.push(a)
           const h = ai.closest(mark.clone().add(new V(0, 0, 0.85)), dir, 1.1, false, 0, null, true)
           if (!h || h.zone !== 'head') throw Error(a.rig.model + ' aim: ' + h?.zone)
-          for (const zone of ['head', 'leftArm', 'rightLeg']) {
+          const parts =
+            a.rig.model === 'human'
+              ? ['head', 'leftArm', 'rightLeg', 'rightArm', 'leftLeg']
+              : ['head', 'leftArm', 'rightLeg']
+          let headMap, limbMap
+          for (const zone of parts) {
             knockOff(a, zone, dir, c.fx, false, i % 2 === 1)
             const piece = c.fx.pieces.at(-1)
             const meshes = piece.node.children.filter((o) => o.isMesh)
+            if (a.rig.model === 'human') {
+              const m = meshes.find((o) => o.material.map)
+              if (zone === 'head') headMap = m.material.map
+              else {
+                limbMap ??= m.material.map
+                if (headMap === m.material.map || limbMap !== m.material.map)
+                  throw Error('Uzuv dokusu ' + zone)
+                const box = new Box3().setFromBufferAttribute(m.geometry.attributes.position)
+                const size = box.getSize(new V()).length()
+                if (!(size > 0.21 && size < 1.32)) throw Error(zone + ' boyut ' + size)
+              }
+            }
             if (!meshes.length || !meshes.some((o) => o.material.map)) throw Error(a.rig.model + '/' + zone)
             piece.root.position.z += 1.2
             if (zone === 'head') piece.root.position.y = 11.25

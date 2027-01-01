@@ -3,7 +3,7 @@ import { clamp, smooth as smoothCurl } from '../core/config.js'
 const V = T.Vector3
 // Bake Kor's weighted hand into grip, fist and spread poses once. The same
 // knuckle pivots, skin weights and topology are used for each interpolation.
-export function buildHand(scene) {
+export function buildHand(scene, sidearm = false) {
   scene.updateMatrixWorld(true)
   const mesh = scene.getObjectByName('Cube001')
   const wrist = scene.getObjectByName('PalmR').getWorldPosition(new V())
@@ -81,13 +81,18 @@ export function buildHand(scene) {
       1 - 0.24 * knuckle + tendon - fold * 0.84 - joint + nail * 0.35,
     )
   }
-  for (let stage = 0; stage <= 6; stage++) {
-    const curl = stage / 6
+  for (let stage = 0; stage <= (sidearm ? 6 : 7); stage++) {
+    // Bend at the knuckles and lay the finger pads across a flat wooden lip.
+    const ledge = stage === 7
+    const curl = ledge ? 0.5 : stage / 6
     const rotations = new Map()
     for (const finger of ['Index', 'Middle', 'Ring', 'Pinky', 'Thumb']) {
       const thumb = finger === 'Thumb'
-      const grip = [0.96, 1.25, 0.89]
-      const closed = [1.54, 1.76, 1.48]
+      // The revolver has a curved backstrap. Extend the index through the
+      // guard and lay the thumb along the frame instead of the fist pose.
+      const trigger = sidearm && finger === 'Index'
+      const grip = ledge ? [1.38, 0.23, 0.14] : trigger ? [0.39, 1.11, 0.69] : [0.96, 1.25, 0.89]
+      const closed = trigger ? [0.74, 1.55, 0.96] : [1.54, 1.76, 1.48]
       // Redirect each bone in a common palm space. Rotating a splayed finger
       // around the knuckle alone leaves the next two hinges outside the finger.
       const rest = [1, 2, 3, 4].map((i) =>
@@ -118,6 +123,14 @@ export function buildHand(scene) {
             [0.09, -0.86, -0.5],
           ]
           dir = new V(...around[i]).lerp(new V(...tucked[i]), close).normalize()
+          if (sidearm) {
+            const thumbPath = [
+              [-0.95, 0.11, -0.28],
+              [-0.49, 0.05, -0.87],
+              [-0.04, -0.19, -0.98],
+            ]
+            dir.set(...thumbPath[i]).normalize()
+          }
           dir.lerp(bind, 1 - fan).normalize()
         } else {
           dir = new V(-Math.sin(angle), bind.y * (1 - fan) + hook * 0.13 * fan, -Math.cos(angle)).normalize()

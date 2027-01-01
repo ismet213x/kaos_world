@@ -70,7 +70,7 @@ export function createMotion(seed, b, sides) {
 
 // Normalized cycle with a constant-speed contact interval and a faster eased return.
 // Solve the two leg segments against the ankle target in the direction of travel.
-function stride(a, side, m, length, sprint, wide) {
+function stride(a, side, m, length, sprint, wide, stepX = 0, stepZ = 0, stepLift = 0) {
   const { s, thigh, shin, foot } = side,
     b = a.rig.bones
   const slow = (a.type === 'walker' || a.limp) && s === m.bad,
@@ -91,11 +91,12 @@ function stride(a, side, m, length, sprint, wide) {
     (sin(PI * clamp((swing - drag) / (1 - drag))) ** 1.55 *
       (slow ? 0.048 + 0.09 * sprint : spit ? 0.076 : 0.129 + 0.184 * sprint) +
       Math.max(0, 0.159 * sin(pitch), -0.07 * sin(pitch)))
-  const z = f * reach * m.fore + 0.093 * s * sin(b.pelvis.rotation.y) + 0.032 * s * (1 - f)
-  const x = f * reach * m.side + s * (wide + 0.025 + (slow ? 0.083 * raise : 0)) - 0.7 * b.pelvis.position.x
+  const z = f * reach * m.fore + 0.093 * s * sin(b.pelvis.rotation.y) + 0.032 * s * (1 - f) + stepZ
+  const x =
+    f * reach * m.side + s * (wide + 0.025 + (slow ? 0.083 * raise : 0)) - 0.7 * b.pelvis.position.x + stepX
   const height = Math.max(
     0.23,
-    b.pelvis.position.y - 0.044 - 0.076 + 0.092 * s * sin(b.pelvis.rotation.z) - lift,
+    b.pelvis.position.y - 0.044 - 0.076 + 0.092 * s * sin(b.pelvis.rotation.z) - lift - stepLift,
   )
   const dist = clamp(hypot(z, x, height), 0.04, 0.785)
   const knee = acos(clamp((dist * dist - 0.387 ** 2 - 0.398 ** 2) / (2 * 0.387 * 0.398), -1, 1))
@@ -319,8 +320,11 @@ function collapse(a, m, t, progress) {
   const blind = a.missing.head && !a.immediateCollapse ? 0.65 + 0.16 * m.rest : 0
   const u =
     progress ?? clamp((a.age - blind) / (a.type === 'blood' ? 1.09 : spit ? 1.03 : runner ? 0.74 : 0.91))
-  const side = spit || a.type === 'blood' || a.missing.head || (!a.faceHit && !runner && m.rest < 0.34),
-    prone = (runner && !a.faceHit) || a.crawler
+  const directed = a.immediateCollapse || a.faceHit || m.melee || a.carFall
+  const side = directed
+    ? !a.crawler && abs(m.impactX) > 0.51
+    : spit || a.type === 'blood' || a.missing.head || (!a.faceHit && !runner && m.rest < 0.34)
+  const prone = a.crawler || (directed ? m.impactZ > 0.03 : runner && !a.faceHit)
   const f = ramp(u, 0.12, 0.87),
     floor = ramp(u, 0.245, 0.89),
     buckle = pulse(u, 0, 0.29, 0.71),
@@ -473,16 +477,21 @@ function settle(a, m, space, amount) {
 }
 // A short impulse over the current gait. The shoulder girdle lags the
 // waist by 48 ms and both return to the moving base pose, never a prone pose.
-function recoilPose(a, b, sides, dt) {
+function recoilPose(a, b, sides, dt, length, sprint) {
   const r = a.reaction,
     t = (r.age += dt)
   if (t >= r.duration) {
     a.reaction = null
     return
   }
-  const force = (0.46 + 0.54 * r.power) * (a.crawler ? 0.36 : 1)
-  const body = force * pulse(t, 0, 0.088, r.duration)
-  const lag = force * pulse(t, 0.048, 0.147, r.duration)
+  const force =
+    (0.46 + 0.54 * r.power) *
+    (0.68 + 0.32 * r.energy) *
+    (a.crawler ? 0.36 : a.dead ? 1 - ramp(a.age, 0.15, 0.46) : 1)
+  const body = force * pulse(t, 0, r.mace ? 0.103 : 0.071, r.duration)
+  const lag = force * pulse(t, 0.048, r.mace ? 0.168 : 0.132, r.duration)
+  const catchStep = pulse(t, 0.072, r.mace ? 0.26 : 0.18, r.duration)
+  const drop = r.brace ? pulse(t, 0.095, 0.34, 0.81) : 0
   const side = r.x,
     hit = r.side
   const leg = r.zone.endsWith('Leg')
@@ -493,7 +502,7 @@ function recoilPose(a, b, sides, dt) {
     b.chest.rotation.z += lag * side * 0.27
     b.neck.rotation.x += lag * 0.22
   } else if (r.zone === 'head') {
-    const jaw = clamp(r.cheek * 18 + side, -1, 1)
+    const jaw = clamp(r.torque + side, -1, 1)
     b.chest.rotation.x += body * 0.19 * r.z
     b.chest.rotation.z -= body * jaw * 0.18
     b.neck.rotation.x += lag * 0.31 * r.z
@@ -503,24 +512,50 @@ function recoilPose(a, b, sides, dt) {
   } else {
     b.lowerSpine.rotation.z -= body * side * (r.mace ? 0.55 : 0.26)
     b.lowerSpine.rotation.x += body * r.z * (leg ? 0.08 : 0.24)
-    b.chest.rotation.y += lag * (side * 0.41 + 0.15 * hit)
+    b.chest.rotation.y += lag * (side * (r.mace ? 0.48 : 0.32) + 0.29 * r.torque + 0.09 * hit)
     b.chest.rotation.x += lag * r.z * 0.28
     b.neck.rotation.z += lag * side * 0.26
   }
+  // Let the waist lead, then the chest and finally the head. Momentum
+  // changes pitch as well as yaw on uppercuts and downward smashes.
+  b.chest.rotation.x -= r.y * lag * 0.21
+  b.neck.rotation.x -= r.y * lag * 0.17
+  b.lowerSpine.rotation.y += r.torque * body * 0.17
+  b.head.rotation.z -= r.x * lag * (r.mace ? 0.212 : 0.103)
   if (a.dead && r.beast && r.zone === 'torso') b.lowerSpine.rotation.x += 0.76 * body
   if (!a.dead && !a.crawler) {
-    b.pelvis.position.y -= body * (leg ? 0.105 : 0.061)
-    b.pelvis.position.x += side * 0.048 * body
-    b.pelvis.position.z += r.z * 0.044 * body
+    b.pelvis.position.y -= body * ((leg ? 0.092 : 0.052) - r.y * 0.057) + drop * 0.292
+    b.pelvis.position.x += side * (0.044 * body + 0.047 * catchStep)
+    b.pelvis.position.z += r.z * (0.046 * body + 0.032 * catchStep)
+    b.pelvis.rotation.z -= side * catchStep * 0.085
+    b.lowerSpine.rotation.x += 0.18 * drop
     for (const l of sides) {
       const same = leg ? l.leg === r.zone : l.s === hit
+      if (!a.vy && !a.travel) {
+        // The near foot catches the stumble first. Re-solve the ankle
+        // targets so the opposite boot remains planted through compression.
+        const step = same ? catchStep : pulse(t, 0.135, 0.31, r.duration)
+        const travel = step * (same ? 0.14 : -0.074) * force
+        const wide = a.type === 'blood' || a.type === 'spitter' ? 0.063 : 0
+        stride(
+          a,
+          l,
+          a.rig.motion,
+          length,
+          sprint,
+          wide + 0.048 * step,
+          r.x * travel,
+          r.z * travel + (same ? -0.313 : 0.173) * drop,
+          0.051 * force * pulse(t, same ? 0.016 : 0.143, same ? 0.103 : 0.23, same ? 0.21 : 0.328),
+        )
+      }
       if (same) {
-        l.thigh.rotation.x -= body * (leg ? 0.55 : 0.29)
-        l.thigh.rotation.z -= l.s * body * (leg ? 0.24 : 0.065)
-        l.shin.rotation.x += body * (leg ? 0.72 : 0.43)
         l.upper.rotation.x += lag * (r.zone === 'gut' ? -0.38 : 0.6)
         l.upper.rotation.z += l.s * lag * 0.24
-      } else l.fore.rotation.x -= 0.25 * lag
+      } else {
+        l.fore.rotation.x -= 0.25 * lag
+        l.upper.rotation.z += l.s * (0.49 * drop + catchStep * (r.mace ? 0.23 : 0.08))
+      }
     }
   }
 }
@@ -794,14 +829,23 @@ export function pose(a, dt, night = 0, player, space) {
       l.fore.rotation.x -= 0.53 * brace
     }
   }
-  const down = dead ? collapse(a, m, t) : 0
-  if (a.reaction) recoilPose(a, b, sides, dt)
+  // A surviving road casualty braces on the ground and rises without
+  // ever becoming a corpse or entering the loot pool.
+  const falling = !dead && a.carFall > 0
+  const down = dead ? collapse(a, m, t) : falling
+    ? collapse(a, m, t, Math.min(1, (1.92 - a.carFall) / .5, a.carFall / .88)) : 0
+  if (falling && a.carFall < .88) {
+    const brace = Math.sin(Math.PI * a.carFall / .88)
+    b.chest.rotation.x += .36 * brace
+    sides[0].fore.rotation.x -= .55 * brace
+  }
+  if (a.reaction) recoilPose(a, b, sides, dt, length / a.rig.size, sprint)
   if (a.snag) {
     b.chest.rotation.x += 0.11 * a.snag
     b.neck.rotation.x += 0.12 * a.snag
     b.head.rotation.y -= 0.09 * a.snag
   }
-  m.settled = down >= 1
+  m.settled = dead && down >= 1
   for (const zone in a.wounds) {
     if (a.missing[zone] || a.limbIntegrity[zone] >= a.integrityBase[zone] * 0.3 || dead) continue
     const bone = b[woundBones[zone]]
@@ -852,7 +896,7 @@ export function pose(a, dt, night = 0, player, space) {
       }
     }
   }
-  if ((dead || m.crawl) && !a.vy) settle(a, m, space, Math.max(down, m.crawl))
+  if ((dead || m.crawl || falling) && !a.vy) settle(a, m, space, Math.max(down, m.crawl))
   else {
     root.updateMatrixWorld(true)
     // Correct tiny sole penetration after damping, keeping the runner's flight phase.

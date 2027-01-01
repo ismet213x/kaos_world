@@ -1,11 +1,12 @@
 import { frameGrab } from './combat/beast.js'
+import { Driving } from './driving/index.js'
 import { prepareHands } from './combat/kor.js'
 import { loadCast, korSource } from './encounters/cast.js'
 import './encounters/encounters.css'
 import { release } from './parkour/hang.js'
 import './ui/style.css'
 import { createRenderer } from './core/renderer.js'
-import { loadAssets } from './core/assets.js'
+import { loadAssets, loadModel } from './core/assets.js'
 import { state, resetClock, advanceClock } from './core/state.js'
 import { mix } from './core/config.js'
 import { Input, lockMouse } from './core/input.js'
@@ -38,7 +39,13 @@ async function init() {
     audio = new AudioEngine()
   const input = new Input(p, (next) => mode(next))
   const combat = new Combat({ player: p, world, camera, scene, input })
-  const encounters = new Encounters(combat, scene)
+  const driving = new Driving(combat, scene, await loadModel('driver'), audio)
+  const encounters = new Encounters(combat, scene, {source: await loadModel('shieldBoss'), driving, audio})
+  p.onDodge = () => {
+    if (!audio.ctx) return
+    const { f } = audio.noise(1700, .37, .24, 'bandpass')
+    f.frequency.exponentialRampToValueAtTime(310, audio.ctx.currentTime + .2)
+  }
   const rescue = new Rescue(view)
   const setMode = bind(p, input, combat)
   const inventory = inventoryUI(combat, play)
@@ -47,9 +54,15 @@ async function init() {
       play()
       return
     }
+    // The lock promise and pointerlockchange may both signal the same
+    // transition. The second notification must not clear the first input.
+    if (next === 'play' && state.mode === 'play') return
     if (next !== 'play') {
       release(p)
-      combat.cancel()
+      if (next === 'death' || next === 'cinematic') {
+        driving.leave()
+        combat.endLife()
+      } else combat.cancel()
     }
     setMode(next)
     if (next === 'inventory') inventory()
@@ -71,6 +84,7 @@ async function init() {
   })
   el('play').onclick = el('continue').onclick = play
   function respawn(rescued = false) {
+    driving.reset()
     const boosted = !!p.savedHealth,
       flying = p.flying
     encounters.reset(!rescued)
@@ -88,14 +102,8 @@ async function init() {
     if (flying) p.toggleFlight()
     snapshot()
     if (rescued) {
-      combat.cancel()
-      if(combat.permanentBeast)combat.setBeastCheat(true)
-      else {
-        combat.rage=combat.beastTime=combat.beastIntro=0
-        p.beast=false
-        p.dizzy=0
-        combat.syncWeapon()
-      }
+      combat.endLife()
+      if (combat.permanentBeast) combat.setBeastCheat(true)
       combat.ai.reset()
       combat.contacts.clear()
       combat.arrows.clear()
@@ -111,7 +119,7 @@ async function init() {
     }
   }
   el('again').onclick = el('restart').onclick = () => respawn()
-  if (import.meta.env.DEV) window.kaos = { combat, world, p, state, view, input, mode, encounters, rescue }
+  if (import.meta.env.DEV) window.kaos = { combat, world, p, state, view, input, mode, encounters, rescue, driving }
   let first = true,
     eyeHeight = p.y + p.eye,
     walkBlend = 0,
@@ -138,9 +146,15 @@ async function init() {
     (dt) => {
       if (state.mode === 'play') {
         snapshot()
-        if (combat.hitstop <= 0) p.tick(dt, input)
+        if (!driving.tick(dt)) p.tick(dt, input)
+        else {
+          input.take('KeyQ')
+          p.dodgeTime = p.pushX = p.pushZ = 0
+          p.dodgeCooldown = Math.max(0,p.dodgeCooldown-dt)
+        }
         combat.tick(dt)
-        if (combat.hitstop <= 0) world.updateDoors(dt, p)
+        if (p.inCar || driving.prompt) combat.prompt = driving.prompt
+        world.updateDoors(dt, p)
         if (p.health <= 0) {
           const b = encounters.active
           if (b && !b.dead && b.actor.root.visible) {
@@ -195,7 +209,7 @@ async function init() {
         camera.position.x += Math.cos(p.yaw) * sway
         camera.position.z -= Math.sin(p.yaw) * sway
         const roll = Math.sin((Math.PI * p.rolling) / 0.49)
-        const shake = combat.shake * 0.066
+        const shake = combat.shake * (combat.feedback.reduced ? 0.016 : 0.057)
         const impact = combat.ai.shake ** 2
         const jitter = combat.ai.shake * 68
         camera.position.y += impact * 0.48 * Math.sin(jitter)
@@ -215,13 +229,14 @@ async function init() {
             Math.abs(kick) * 0.009,
           p.yaw + kick * 0.009,
           stagger*.105*Math.sin(6*(p.dizzy||0)) + sway * 0.28 +
+            (combat.feedback.reduced ? .24 : 1)*(
             (combat.attack && !punch
-              ? 0.035 *
+              ? (combat.slot === 2 ? .039 : .024) *
                 Math.sin((2 * Math.PI * combat.attack.t) / combat.attack.duration) *
-                (combat.attack.combo === 1 ? -1 : 1)
+                (combat.attack.stroke==='reverse'||combat.attack.stroke==='rising' ? -1 : 1)
               : 0) +
-            kick * (punch?.combo >= 2 ? 0.044 : 0.022) +
-            (punch?.beast ? (punch.combo%2?1:-1)*(-0.039 * punch.coil + 0.026 * punch.drive) : 0) +
+            kick * (punch?.combo >= 2 ? 0.031 : 0.016) +
+            (punch?.beast ? (punch.combo%2?1:-1)*(-0.031 * punch.coil + 0.018 * punch.drive) : 0)) +
             roll * 0.31 -
             p.slide * 0.115 +
             jump * 0.019 +
@@ -229,9 +244,14 @@ async function init() {
             impact * 0.62 * Math.sin(jitter * 0.73),
           'YXZ',
         )
-        const baseFov =
+        combat.feedback.apply(camera)
+        combat.lootWorld.opening?.frame(camera)
+        const bank = p.dodgeBank * (combat.feedback.reduced ? .32 : 1)
+        camera.rotateZ(-bank * .092)
+        const baseFov = combat.feedback.fov(combat) +
+          Math.abs(bank) * 4.6 +
           (p.leap ? 74 + 6.4 * Math.exp(-p.leap.time * 3.2) : p.sprint ? 82 : 74) +
-          combat.severKick * 17 +
+          combat.severKick * (combat.feedback.reduced ? 4 : 13) +
           (punch?.combo === 3 ? Math.abs(kick) * 2.5 : 0)
         camera.fov = mix(
           camera.fov,
@@ -245,18 +265,22 @@ async function init() {
         }
       }
       if (state.mode==='play') frameGrab(combat,camera)
+      driving.draw(camera)
       camera.updateProjectionMatrix()
       if (state.mode === 'play') world.rebound(dt)
       world.cull(camera.position.x, camera.position.z, camera)
       const d = atmosphere(dt, p)
       audio.tick(d, dt, combat)
       if (state.mode !== 'menu') combat.ai.draw()
-      if(state.mode!=='menu') {
+      if(state.mode!=='menu' && !p.inCar) {
         camera.updateMatrixWorld()
         combat.prepareView(state.mode==='play'?dt:0,view)
+        const sway = p.dodgeBank * (combat.feedback.reduced ? .35 : 1) * (1 - combat.zoom*.8)
+        combat.model.camera.rotation.z = -.068*sway
+        combat.model.camera.position.x = .032*sway
       }
       renderer.render(scene, camera)
-      if (state.mode !== 'menu') combat.draw(state.mode === 'play' ? dt : 0, view)
+      if (state.mode !== 'menu' && !p.inCar) combat.draw(state.mode === 'play' ? dt : 0, view)
       if (first) {
         first = false
         el('play').disabled = false

@@ -66,7 +66,7 @@ export class Arrows {
         const a = s.actor
         if (
           (a.boss
-            ? c.ai.encounters?.active === a
+            ? c.ai.encounters?.active === a || (c.ai.encounters?.shield === a && a.active && !a.dead)
             : a.rig === s.rig && (a.dead ? c.ai.corpses : c.ai.live).includes(a)) &&
           !a.missing[s.zone]
         ) {
@@ -90,6 +90,12 @@ export class Arrows {
         m.visible = s.range > 0.86 || !!h
         if (h) {
           h.distance = s.range
+          if (h.blocked) {
+            c.confirmHit(h, s.w, dir)
+            m.removeFromParent()
+            this.list.splice(i, 1)
+            continue
+          }
           s.anchor = anchor(h)
           s.actor = h.actor
           s.rig = h.actor.rig

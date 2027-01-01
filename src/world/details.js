@@ -4,53 +4,30 @@ import { random, towns, police } from '../core/config.js'
 import { getTerrainHeight as H } from './terrain.js'
 const V = T.Vector3,
   rng = random(21527)
-function wreck(b, x, z, paint) {
-  const y = H(x, z)
-  mark(b, 'contact', x, y + 0.069, z, 3.42, 6.1)
-  for (const side of [-1, 1]) mark(b, 'contact', x, y + 0.071, z + side * 1.41, 3.3, 1.46)
-  const box = (dx, h, dz, w, l, d, tint, m = 'metal') => b.box(m, x + dx, y + h, z + dz, w, l, d, tint, false)
-  box(0, 0.32, 0, 1.91, 0.57, 4.25, paint)
-  box(0, 0.88, -0.15, 1.67, 0.77, 2.37, 0x182021, 'plain')
-  box(0, 1.64, -0.15, 1.79, 0.089, 2.45, paint)
-  box(0, 0.29, 2.13, 2, 0.19, 0.16, 0x92918a)
-  box(0, 0.61, 2.14, 0.76, 0.2, 0.04, 0x171a19, 'plain')
-  for (const s of [-1, 1]) {
-    for (const r of [-1, 1]) {
-      box(0.83 * s, 0.83, -0.15 + 1.14 * r, 0.095, 0.84, 0.096, paint)
-      b.instance(
-        'tube',
-        'plain',
-        x + s * 0.92,
-        y + 0.34,
-        z + r * 1.41,
-        0.69,
-        0.24,
-        0.69,
-        0x191c1c,
-        0,
-        0,
-        Math.PI / 2,
-      )
-      b.instance(
-        'tube',
-        'metal',
-        x + s * 1.061,
-        y + 0.34,
-        z + r * 1.41,
-        0.36,
-        0.04,
-        0.36,
-        0x8c837c,
-        0,
-        0,
-        Math.PI / 2,
-      )
-    }
-    box(0.83 * s, 0.88, 0.18, 0.092, 0.76, 0.12, paint)
-    box(0.71 * s, 0.61, 2.14, 0.36, 0.19, 0.04, 0xc93b1c, 'plain')
+function wreck(b, x, z, reverse = false) {
+  // Sample the road at both axles. Taşkaya slopes along the street,
+  // so a horizontal chassis would leave the rear wheels in the air.
+  const front = H(x, z + 1.32),
+    rear = H(x, z - 1.32)
+  const y = (front + rear) / 2,
+    grade = (front - rear) / 2.64
+  const pitch = -Math.atan(grade),
+    plane = pitch - Math.PI / 2
+  mark(b, 'contact', x, y + 0.069, z, 3.42, 6.1, plane)
+  for (const side of [-1, 1])
+    mark(b, 'contact', x, y + 0.071 + grade * side * 1.32, z + side * 1.32, 3.3, 1.46, plane)
+  b.prop('wreck', x, y, z, 2.09, 1.58, 4.29, false, reverse ? Math.PI : 0, reverse ? -pitch : pitch)
+  const hull = (w, d, bottom, top) => {
+    const dz = Math.sin(pitch) * top,
+      scale = 1 / Math.cos(pitch)
+    b.space.box(x, y + grade * dz + bottom * scale, z + dz, w, (top - bottom) * scale, d, 'metal', {
+      prop: 'wreck',
+      slope: grade * d,
+      axis: 'z',
+    })
   }
-  b.space.box(x, y, z, 1.99, 0.89, 4.27, 'metal')
-  b.space.box(x, y + 0.89, z, 1.8, 0.84, 2.44, 'metal')
+  hull(1.97, 4.27, 0, 0.93)
+  hull(1.73, 2.28, 0.93, 1.58)
 }
 function flags(b, x, z, y) {
   const pt = (f) => new V(x - 7 + f * 14, y - 7 * f * (1 - f), z + f * 4)
@@ -140,9 +117,9 @@ export function details(b) {
   flags(b, 0, -15.8, 19.4)
   flags(b, 0, -35, 15)
   for (const p of towns) {
-    wreck(b, p.x - 2.8, p.z - 11, 0x628084)
-    wreck(b, p.x + 2.94, p.z + 9, 0x9f4f35)
-    wreck(b, p.x + 3, p.z - 34, 0x847969)
+    wreck(b, p.x - 2.8, p.z - 11, true)
+    wreck(b, p.x + 2.94, p.z + 9)
+    wreck(b, p.x + 3, p.z - 34)
     for (let s of [-1, 1])
       for (let j = 0; j < 4; j++) {
         const x = p.x + 5.03 * s,

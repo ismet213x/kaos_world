@@ -4,6 +4,7 @@ import { weapons } from '../core/assets.js'
 import { emit, state } from '../core/state.js'
 import { floorAt, trace, V, aim, eyes, safeAt, clearAt } from '../combat/queries.js'
 import { db, item } from './index.js'
+import { Opening, kindOf } from './opening.js'
 import { spawn, inView } from '../ai/population.js'
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
@@ -28,13 +29,19 @@ function contents(a, r) {
   }
   if (zone === 'safeZones') return [pick('water', 'food', 'cloth')]
   if (type === 'reward' && zone === 'rural') return [pick('pick', 'metal', 'water')]
-  if (room === 'workshop' || room === 'garage' || (room === 'street' && type === 'crate' && a.x > 300))
+  if (room === 'workshop' || room === 'garage' || (room === 'street' && type === 'crate' && a.x > 300)) {
+    if (type === 'crate' && r() < 0.15) return [item('metal', 3), item('mace')]
     return [item('metal', 3), pick('pick', 'pick', 'alcohol', 'metal')]
+  }
   if (room === 'kitchen') {
     if (type === 'cabinet' && r() < 0.21) result.push(item('machete'))
     return [...result, pick('food', 'water', 'alcohol')]
   }
-  if (type === 'crate' && r() < 0.2) return [item('machete')]
+  if (type === 'crate') {
+    const roll = r()
+    if (roll < 0.27) return [item('machete')]
+    if (roll < 0.37) return [item('mace')]
+  }
   if (room === 'bedroom') return [r() < 0.08 ? item('ammo', 4) : pick('cloth', 'cloth', 'bandage')]
   return [r() < 0.06 ? item('bandage') : pick('cloth', 'metal', 'water', 'ammo')]
 }
@@ -58,15 +65,8 @@ function model(id) {
     if (id === 'bow') for (const part of mesh.children) part.morphTargetInfluences?.fill(0)
     mesh.position.set(0, 0, 0)
     mesh.scale.setScalar(1)
-    if (id === 'pistol') {
-      const slide = mesh.getObjectByName('service_pistol_slide_a')
-      const mag = mesh.getObjectByName('service_pistol_magazine_loaded')
-      if (slide) slide.position.x = 0.0302
-      if (mag) mag.position.y = 0
-    }
-    mesh.rotation.set(0, 0, id === 'pistol' ? 0 : Math.PI / 2)
-    if (id === 'shotgun') mesh.rotation.set(0, Math.PI / 2, Math.PI / 2)
-    if (id === 'pistol') mesh.rotation.x = Math.PI / 2
+    mesh.rotation.set(0, 0, Math.PI / 2)
+    if (id === 'shotgun' || id === 'pistol') mesh.rotation.y = Math.PI / 2
     const bounds = new T.Box3().setFromObject(mesh)
     bounds.getCenter(mesh.position).negate()
     mesh.position.y = -bounds.min.y + 0.008
@@ -128,6 +128,11 @@ export class Loot {
     return Math.floor(o.x / 10) * 1000 + Math.floor(o.z / 10)
   }
   reset() {
+    this.stop()
+    for (const a of this.containers) {
+      a.presentation?.dispose()
+      a.presentation = null
+    }
     this.visuals.clear()
     this.drops = []
     this.near = []
@@ -229,7 +234,7 @@ export class Loot {
     }
     if (left.length) {
       this.c.say('Çanta Dolu!')
-      if (!source.loose) this.drop(left, source.dead ? source : null)
+      if (!source.loose && !source.presentation) this.drop(left, source.dead ? source : null)
     }
     this.c.syncWeapon()
     emit('loot', { items, source })
@@ -293,11 +298,40 @@ export class Loot {
     this.opened.add(station ?? o)
     this.c.say('Silah odası açıldı')
   }
+  collect(a) {
+    a.items = this.receive(a.items, a)
+    a.searched = !a.items.length
+    a.presentation.refresh()
+    this.c.prompt = ''
+  }
   interact(dt) {
     const c = this.c,
       a = this.focus,
       pressed = this.pressed
     this.pressed = false
+    const take = c.input.take?.('KeyF')
+    const o = this.opening
+    if (o) {
+      const obj = o.a
+      if (c.p.health <= 0 || distance(c.p, obj) > 2.65) {
+        this.stop()
+        return
+      }
+      o.tick(dt)
+      if (o.t < 1) {
+        c.prompt = o.kind === 'bin' ? 'Karıştırılıyor…' : 'Açılıyor…'
+        return
+      }
+      obj.presentation = o
+      this.opening = null
+      if (o.kind === 'bin') this.collect(obj)
+      return
+    }
+    if (a?.presentation && !a.searched) {
+      c.prompt = '[F] Al — ' + a.presentation.label
+      if (take) this.collect(a)
+      return
+    }
     if (!a || c.p.ladder || c.p.mantle || c.input.down('KeyF')) {
       this.stop()
       return
@@ -319,6 +353,25 @@ export class Loot {
     }
     if (a.searched) {
       c.prompt = '(Arandı) · Boş'
+      return
+    }
+    const kind = kindOf(a)
+    if (kind) {
+      const b = a.b
+      const reach = Math.hypot(
+        Math.max(0, Math.abs(c.p.x - b.x) - b.w / 2),
+        Math.max(0, Math.abs(c.p.z - b.z) - b.d / 2),
+      )
+      if (reach > 1.25) {
+        c.prompt = 'Biraz yaklaş'
+        return
+      }
+      c.prompt = kind === 'bin' ? '[E] Karıştır' : kind === 'chest' ? '[E] Sandığı Aç'
+        : kind === 'drawer' ? '[E] Çekmeceyi Aç' : '[E] Dolabı Aç'
+      if (pressed) {
+        c.p.reachTime = 0
+        this.opening = new Opening(a, c.p, this.visuals, model)
+      }
       return
     }
     if (a.locked && c.inventory.count('key')) {
@@ -353,15 +406,25 @@ export class Loot {
     this.stop()
   }
   stopFocus() {
+    this.stop()
     this.focus = null
     this.pressed = false
   }
   stop() {
+    const o = this.opening
+    if (o && o.t >= 0.8 && o.kind !== 'bin') {
+      o.pose(1)
+      o.a.presentation = o
+    } else o?.dispose()
+    this.opening = null
     this.active = null
     this.progress = this.next = this.elapsed = 0
   }
   update() {
     const { p, ai } = this.c
+    for (const a of this.containers) {
+      if (a.presentation) a.presentation.root.visible = (a.x-p.x)**2 + (a.z-p.z)**2 < 26**2
+    }
     const night = state.night > 0.5
     if (this.lastNight !== night) {
       this.stats[night ? 'night' : 'day']++

@@ -1,7 +1,6 @@
-import { impactDirection, punchReach } from './impact.js'
+import { punchReach } from './impact.js'
 import { clamp, mix, smooth } from '../core/config.js'
 import { emit } from '../core/state.js'
-import { trace } from './queries.js'
 export const punches = [
   ['Sol Direkt', 0.06, 0.07, 0.21, 12, 3, 1.45, 1.18, 0.025],
   ['Sağ Çapraz', 0.09, 0.08, 0.25, 17, 5, 1.57, 2.4, 0.03],
@@ -84,16 +83,14 @@ export function punchTick(c, dt) {
   a.drive = (1 - (1 - arc) ** 3) * (1 - smooth(ret)) * (1 + 0.045 * Math.sin(ret * 9))
   if (!a.sampled && arc >= 1) {
     a.sampled = true
-    const origin = c.origin(),
-      dir = c.direction()
-    const wall = trace(c.space, origin, dir, w.reach)
-    const h = c.ai.closest(origin, dir, wall.distance, false, 0, null, true)
+    const h = c.sweepHit(a, w)
+    const wall = a.wallContact
     if (h) {
       a.hit = true
-      c.confirmHit(h, w, impactDirection(dir, w, a.combo))
-    } else if (wall.material && arc > 0.83) {
+      c.confirmHit(h, w, h.dir)
+    } else if (wall && arc > 0.83) {
       a.hit = a.wall = true
-      c.fx.puff(wall.point, 0x948878, 6, dir.negate(), 0.023, 0.22)
+      c.fx.puff(wall.point, 0x948878, 6, c.direction().negate(), 0.023, 0.22)
       emit('sound', 'hard')
       c.shake = 0.068
     }

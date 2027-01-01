@@ -23,7 +23,12 @@ const pi = Math.PI
 export function furnish(b, x, y, z, zone, room, tier = 1) {
   function place(type, X, Z, w, h, d, m = 'wood', t = 0xaa9074, dy = 0, solid = true, yaw = 0) {
     if (dy < 0.01 && solid && m !== '@crate') mark(b, 'contact', x + X, y + 0.018, z + Z, w * 1.45, d * 1.45)
-    if (storage.has(type)) b.anchor(x + X, y + dy + h, z + Z, zone, room, type, tier)
+    if (storage.has(type)) {
+      b.storageParts = []
+      const side = ['locker', 'filingCabinet', 'reinforcedLocker', 'dresser'].includes(type)
+      const front = side ? Math.sign(-X) * pi / 2 : ['drawer', 'nightstand'].includes(type) && Z > 2 ? pi : yaw
+      b.anchor(x + X, y + dy + h, z + Z, zone, room, type, tier, { parts: b.storageParts, front })
+    }
     if (m.startsWith('@')) b.prop(m.slice(1), x + X, y + dy, z + Z, w, h, d, solid, yaw)
     else if (type === 'pillow' || type === 'mattress') {
       b.instance('cushion', m, x + X, y + dy + h * 0.5, z + Z, w, h, d, t)
@@ -46,7 +51,10 @@ export function furnish(b, x, y, z, zone, room, tier = 1) {
           )
       b.space.box(x + X, y + dy, z + Z, w, h, d, m)
     } else b.box(m, x + X, y + dy, z + Z, w, h, d, t, solid)
-    if (m.startsWith('@')) return
+    if (m.startsWith('@')) {
+      b.storageParts = null
+      return
+    }
     const old = b.range
     b.range = 22
     if (type === 'cabinet' || type === 'closet') {
@@ -160,6 +168,7 @@ export function furnish(b, x, y, z, zone, room, tier = 1) {
       const sign = room === 'interrogation' ? Math.sign(Z + 8) : room === 'kitchen' ? 1 : -1
       b.box(m, x + X, y + h, z + Z + sign * (d / 2 - 0.036), w, 0.46, 0.069, 0x594e45, false)
     }
+    b.storageParts = null
     b.range = old
   }
   function rack(X, Z, w = 2) {
@@ -652,7 +661,7 @@ export function stationInterior(b, x, y, z) {
     b.box('metal', x + 7 + j, y + 0.42, z - 9.675, 0.068, 1.38, 0.084, 0x4b463d, false)
     b.box('metal', x + 7 + j, y + 1.22, z - 9.5, 0.86, 0.05, 0.36, 0x484841, false)
     b.anchor(x + 7 + j, y + 1.27, z - 9.5, 'police', 'armoryRoom', 'weaponRack', 4, {
-      item: j % 2 ? 'ammo' : 'service_pistol_1k',
+      item: j % 2 ? 'ammo' : 'pistol',
     })
   }
   for (let i = 0; i < 2; i++) {

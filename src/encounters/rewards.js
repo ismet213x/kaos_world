@@ -109,7 +109,7 @@ export class Rewards {
     const { body, lid } = chest(),
       root = new T.Group(),
       prize = new T.Group()
-    const weapon = weapons[bow ? 'bow' : 'shotgun']?.clone()
+    const weapon = site.id === 'shield' ? null : weapons[bow ? 'bow' : 'shotgun']?.clone()
     if (weapon) {
       weapon.rotation.set(bow ? 1.19 : 0, bow ? 0 : Math.PI / 2, bow ? -Math.PI / 2 : 0)
       const center = new T.Box3().setFromObject(weapon).getCenter(new T.Vector3())
@@ -159,7 +159,8 @@ export class Rewards {
     const a = this.boxes.get(site.id) ?? this.make(site),
       p = this.c.p
     const bow = site.id === 'plague'
-    a.items.push(item(bow ? 'bow' : 'shotgun'), item(bow ? 'arrow' : 'shells', bow ? 150 : 40))
+    if (site.id === 'shield') a.items.push(item('key'), item('vest'), item('ammo', 36), item('strong', 2))
+    else a.items.push(item(bow ? 'bow' : 'shotgun'), item(bow ? 'arrow' : 'shells', bow ? 150 : 40))
     this.remove(a)
     const z = site.z + (Math.hypot(p.x - site.x, p.z - site.z) < 1.8 ? (p.z > site.z ? -2.6 : 2.6) : 0)
     const y = site.h + 0.035
@@ -169,7 +170,9 @@ export class Rewards {
     a.opened = false
     a.opening = false
     a.time = 0
-    this.c.say(site.name + ' · Mühürde ödül sandığı belirdi', 5)
+    this.c.say(site.id === 'shield'
+      ? 'Kemik Kalkan yenildi · Can ve öfke doldu · Avluda ödül sandığı belirdi'
+      : site.name + ' · Mühürde ödül sandığı belirdi', 5)
   }
   target(p) {
     for (const a of this.boxes.values())

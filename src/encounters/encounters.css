@@ -34,6 +34,14 @@
     sans-serif;
   letter-spacing: 0.045em;
 }
+#encounter.shieldBoss {
+  top: max(76px, 10vh);
+  width: min(38vw, 460px);
+  padding: 3px 0;
+}
+#encounter.shieldBoss strong {font-size: 17px}
+#encounter.shieldBoss i {margin: 2px 0; height: 4px}
+#encounter.shieldBoss span {font-size: 15px}
 #reel {
   position: fixed;
   inset: 0;

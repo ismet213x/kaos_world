@@ -64,12 +64,12 @@ export function makeRig(seed, type, police = false) {
     sac = null,
     pouch = null
   if (police) {
-    cap = bone(head, 'cap', 0, 0.183, -0.015)
+    cap = bone(head, 'cap', 0, 0.195, 0.027)
     cap.rotation.set(-0.069, 0.12, -0.135)
-    part(cap, 'sleeve', 0x293545, 0, 0.004, 0, 0.224, 0.106, 0.232, 'head')
-    part(cap, 'tube', 0x20212a, 0, -0.038, 0.003, 0.211, 0.026, 0.238, 'head')
-    part(cap, 'boot', 0x232731, 0, -0.05, 0.117, 0.182, 0.017, 0.132, 'head').rotation.x = 0.12
-    part(cap, 'cloth', 0x94825a, 0, -0.005, 0.111, 0.033, 0.043, 0.009)
+    part(cap, 'sleeve', 0x293545, 0, 0.004, 0, 0.241, 0.127, 0.265, 'head')
+    part(cap, 'tube', 0x20212a, 0, -0.038, 0.003, 0.232, 0.026, 0.268, 'head')
+    part(cap, 'boot', 0x232731, 0, -0.05, 0.129, 0.182, 0.017, 0.132, 'head').rotation.x = 0.12
+    part(cap, 'cloth', 0x94825a, 0, -0.005, 0.131, 0.033, 0.043, 0.009)
     part(cap, 'pin', 0x15171b, 0.053, -0.047, 0.13, 0.003, 0.066, 0.005).rotation.x = 1.39
     part(chest, 'cloth', 0x97845d, 0.09, 0.131, front - 0.006, 0.047, 0.057, 0.019, 'torso').rotation.y = 0.42
     part(chest, 'cloth', 0x343e4c, -0.09, 0.108, front - 0.006, 0.087, 0.076, 0.019, 'torso').rotation.y =

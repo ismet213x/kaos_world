@@ -14,6 +14,10 @@ export const police = [
   { x: 0, z: -561, h: 62 },
   { x: 411, z: 120, h: 16 },
 ].map((p, i) => ({ ...p, name: ['Vadi', 'Geçit', 'Doğu'][i] + ' Karakolu', zoneType: 'police' }))
+export const fuelStops = [
+  { name: 'Geçit Petrol', x: -218, z: -182, h: 56, side: 1 },
+  { name: 'Göl Petrol', x: 210, z: 337, h: 25, side: -1 },
+]
 export const farms = [
   [-155, 120, 22],
   [-420, 254, 60],

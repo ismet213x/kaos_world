@@ -443,6 +443,12 @@ progress::-webkit-progress-value {
   padding: 6px 15px;
   border-bottom: 2px solid var(--orange);
 }
+#prompt.inspecting {
+  top: 74%;
+  width: max-content;
+  max-width: 86%;
+  text-align: center;
+}
 #prompt:empty {
   display: none;
 }

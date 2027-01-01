@@ -71,12 +71,40 @@ export function makeWrist(arm, mat) {
 // between the curled fingertips and palm. Its centre cannot move under roll.
 const anchorPoint = new T.Vector3(),
   elbow = new T.Vector3(),
-  channel = new T.Vector3()
-export function seatGrip(arm, base, air, melee) {
+  channel = new T.Vector3(),
+  guide = new T.Vector3()
+
+// Keep a weapon shaft out of the forearm. When the shaft lines up with the
+// shoulder ray, the elbow must drop and flare instead of rolling the palm
+// through 180 degrees around the handle.
+function brace(arm, base, h) {
+  const pivot = anchorPoint.copy(h.position).applyQuaternion(h.parent.quaternion).add(h.parent.position)
+  const shaft = axis.set(0, 1, 0).applyQuaternion(h.parent.quaternion)
+  direction.subVectors(base, pivot)
+  const length = clamp(direction.length(), 0.454, 0.735)
+  const parallel = direction.dot(shaft)
+  // Cross the shaft with a vertical guide. The pole stays below the hand
+  // even as the stroke passes through the shoulder's projected position.
+  guide.set(-shaft.z, 0, shaft.x).normalize()
+  const side = clamp(direction.dot(guide) / length, -0.58, 0.58)
+  direction.crossVectors(shaft, guide)
+  // As the haft rises, bring the elbows back beside the shoulders.
+  // Rotate around the shaft without crossing the hand or rolling the wrist.
+  const high = smooth((pivot.y + 0.2) / 0.44) * smooth((shaft.y - 0.34) / 0.5)
+  const flare = Math.atan(arm.s * 0.57 + side * 0.5) + arm.s * high * 1.03
+  direction.multiplyScalar(Math.cos(flare)).addScaledVector(guide, Math.sin(flare))
+  direction.normalize().addScaledVector(shaft, clamp(parallel / length, -0.264, 0.264))
+  base.copy(pivot).addScaledVector(direction.normalize(), length)
+}
+
+export function seatGrip(arm, base, air, melee, braced = false) {
   const h = arm.hand
+  if (braced) brace(arm, base, h)
   elbow.copy(base)
   h.parent.worldToLocal(elbow)
-  channel.set(0.012 * arm.s, 0, -0.018).multiplyScalar(h.scale.x)
+  if (braced) channel.set(0.009 * arm.s, 0, -0.0245)
+  else channel.set(0.012 * arm.s, 0, -0.018)
+  channel.multiplyScalar(h.scale.x)
   anchorPoint.copy(h.position)
   if (!melee) anchorPoint.add(point.copy(channel).applyQuaternion(h.quaternion))
   // Keep the handle through the grip. First swivel about it, then solve wrist flex.

@@ -3,12 +3,42 @@
   inset: 0;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 71% 71% at 50% 49%, transparent 46%, rgb(141 8 10 / 10%) 75%, rgb(105 0 4 / 28%)),
-    radial-gradient(ellipse 74% 74% at center, transparent 58%, rgb(20 0 2 / 38%));
+    radial-gradient(ellipse 68% 68% at 50% 49%, transparent 41%, rgb(154 8 10 / 18%) 72%, rgb(105 0 4 / 44%)),
+    radial-gradient(ellipse 74% 74% at center, transparent 58%, rgb(20 0 2 / 40%));
   opacity: 0;
-  transition: opacity .46s ease;
+  transition: opacity .32s ease;
 }
-#beastShade:has(+ #rage.active) {opacity: 1}
+#beastShade:has(+ #rage.active) {opacity: .72; transition-duration: .12s}
+#view {transition: filter .34s ease}
+body[data-mode='play'] #view.beast-focus {filter: saturate(.84) contrast(1.064) brightness(1.037)}
+#beastShade::before, #beastShade::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+#beastShade.surge::before {
+  background: radial-gradient(ellipse at center, transparent 48%, #ff64272b 65%, #ffd1a634 67%, transparent 70%);
+  animation: shockwave .56s cubic-bezier(.15,.65,.3,1) forwards;
+}
+@keyframes shockwave {
+  0% {transform:scale(.4); opacity:0}
+  17% {opacity:.94}
+  100% {transform:scale(1.57); opacity:0}
+}
+#beastShade.rush::after {
+  background: repeating-conic-gradient(transparent 0deg 7deg, #ffaf6c24 7.4deg, transparent 8deg 10deg);
+  mask-image: radial-gradient(ellipse closest-side, transparent 72%, #0008 105%, #000 140%);
+  animation: beastRush .62s ease-in-out infinite alternate;
+}
+@keyframes beastRush {
+  from {opacity:.31; transform:scale(1)}
+  to {opacity:.79; transform:scale(1.12)}
+}
+@media (prefers-reduced-motion: reduce) {
+  #beastShade.rush::after, #beastShade.surge::before {animation:none}
+}
+body.driving :is(#belt, #rage, #aim) {display:none}
 #rage {
   position:absolute;
   left:50%;

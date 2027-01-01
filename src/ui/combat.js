@@ -22,6 +22,18 @@ export function combatHUD(c) {
   const meter = el('rage')
   const mode = beast ? 'active' : c.rage >= 50 ? 'ready' : ''
   if (meter.className !== mode) meter.className = mode
+  if (beast) {
+    const shade = el('beastShade')
+    // Quantize the vignette instead of repainting a full-screen gradient each frame.
+    const strength = 0.74 + 0.14 * c.beastIntensity + 0.12 * c.beastPulse / 0.26
+    const opacity = String(Math.round(strength * 32) / 32)
+    if (shade.style.opacity !== opacity) shade.style.opacity = opacity
+    shade.classList.toggle('rush', c.p.sprint && state.quality !== 'ultraLow')
+    shade.classList.toggle('surge', c.beastIntro > 0.1)
+  } else if (el('beastShade').style.opacity) {
+    el('beastShade').style.opacity = ''
+    el('beastShade').className = ''
+  }
   const ratio = beast ? c.beastTime / 45 : c.rage / 50
   el('rageFill').style.transform = 'scaleX(' + ratio + ')'
   label(
@@ -63,8 +75,9 @@ export function combatHUD(c) {
   el('hit').style.color = c.crit ? '#ffb538' : c.killed ? '#ff7133' : '#fff9e9'
   el('tension').hidden = !c.drawAmount
   el('tension').value = c.drawAmount
-  const aimClass = c.zoom > 0.5 ? 'ads' : c.p.sprint ? 'fast' : c.attack ? 'swing' : c.slot === 3 ? 'gun' : ''
+  const aimClass = c.zoom > 0.5 ? 'ads' : c.slot === 3 ? '' : c.p.sprint ? 'fast' : c.attack ? 'swing' : ''
   if (el('aim').className !== aimClass) el('aim').className = aimClass
+  el('prompt').classList.toggle('inspecting', !!(c.lootWorld.opening || c.lootWorld.focus?.presentation))
   el('mist').style.opacity = state.gore ? c.mist / 0.45 : 0
   const panel = el('loot')
   if (panel.firstChild?.entry !== c.messages[0] || panel.childElementCount !== c.messages.length) {

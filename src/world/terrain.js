@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { HALF, SIZE, lairs, towns, farms, police, clamp, mix, smooth } from '../core/config.js'
 import { materials } from '../core/assets.js'
+import { fuelStops } from '../core/config.js'
 const step = 2.5,
   N = SIZE / step + 1
 const grid = new Float32Array(N * N),
@@ -127,6 +128,10 @@ export function generate() {
       for (const site of lairs) {
         const d = Math.hypot(x-site.x,z-site.z)
         if (d < 78) y = mix(y, site.h, smooth((78-d)/46))
+      }
+      for (const p of fuelStops) {
+        const d = Math.max(Math.abs(x-p.x)-18, Math.abs(z-p.z)-17)
+        if (d < 21) y = mix(y, p.h, smooth(1-d/21))
       }
       grid[k] = y
     }

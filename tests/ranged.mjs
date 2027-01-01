@@ -1,3 +1,4 @@
+import { isolatePointer } from './lockedMouse.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { chromium } from 'playwright-core'
@@ -28,6 +29,7 @@ try {
     await page.waitForTimeout(325)
     await page.screenshot({ path: path + n + '.jpg', quality: 92 })
   }
+  await isolatePointer(page)
   await page.goto(server.resolvedUrls.local[0])
   await page.click('#play:enabled', { timeout: 90000 })
   await page.waitForFunction(() => kaos.state.mode === 'play')

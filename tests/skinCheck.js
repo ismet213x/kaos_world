@@ -1,3 +1,5 @@
+export { Box3 } from 'three'
+
 // Compare actual skinned edges against the source mesh. Absolute extension
 // catches spikes even on small triangles split at UV seams.
 export function inspectSkins(pool) {

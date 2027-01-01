@@ -1,6 +1,7 @@
 // Run after npm run build on a desktop with Chrome or Edge installed.
 import { castNames } from '../src/encounters/cast.js'
 import { files } from '../src/core/glb.js'
+import { isolatePointer } from './lockedMouse.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { chromium } from 'playwright-core'
@@ -41,6 +42,7 @@ try {
   const shot = (name) => page.screenshot({ path: output + '/' + name + '.jpg', quality: 91 })
   const mode = (name) => page.waitForSelector('body[data-mode=' + name + ']', { state: 'attached' })
   const press = (code) => page.keyboard.press(code)
+  await isolatePointer(page)
   await page.goto(server.resolvedUrls.local[0])
   await page.waitForSelector('#play:enabled')
   assert.deepEqual(glbs.sort(), [...Object.values(files), ...castNames].map((v) => v + '.glb').sort())
@@ -98,19 +100,25 @@ try {
   if (!production) {
     await page.waitForFunction(() => kaos.combat.ai.live.length >= 5)
     const drift = await page.evaluate(async () => {
-      const { p } = kaos
-      const start = [p.yaw, p.pitch]
-      for (const [movementX, movementY] of [
-        [4, -3],
-        [790, 480],
-        [-4, 3],
-      ]) {
+      const { p, input } = kaos
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      // Isolate the reversible sample from physical pointer deltas between
+      // frames. Use the same flush as the game loop for each synthetic frame.
+      const move = (movementX, movementY) => {
         document.dispatchEvent(new MouseEvent('mousemove', { movementX, movementY }))
+        input.look.flush(p)
       }
-      await new Promise(requestAnimationFrame)
+      input.look.flush(p)
+      const start = [p.yaw, p.pitch]
+      move(4, -3)
+      if (p.yaw >= start[0] || p.pitch <= start[1]) throw Error('Fare örneği uygulanmadı')
+      const turned = [p.yaw, p.pitch]
+      move(790, 480)
+      if (p.yaw !== turned[0] || p.pitch !== turned[1]) throw Error('Ani fare sıçraması')
+      move(-4, 3)
       return Math.hypot(p.yaw - start[0], p.pitch - start[1])
     })
-    assert.ok(drift < 1e-8)
+    assert.ok(drift < 1e-8, 'Fare açısı farkı ' + drift)
     assert.ok(await page.evaluate(() => kaos.p.ground && Math.abs(kaos.p.y - kaos.p.spawn.y) < 0.04))
     await shot('street')
     await press('Space')
@@ -359,6 +367,18 @@ try {
           !kaos.combat.ai.corpses.length,
       ),
     )
+    // Inspect both inclines in Taşkaya from across the roadway.
+    for (const side of [1, -1]) {
+      await page.evaluate(async (side) => {
+        const { getTerrainHeight } = await import('/src/world/terrain.js')
+        const { p } = kaos
+        const x = -350 + side * 1.5, z = side > 0 ? -390 : -372
+        Object.assign(p, { x, y: getTerrainHeight(x, z), z,
+          yaw: side * 1.34, pitch: -0.19, vx: 0, vz: 0, vy: 0 })
+      }, side)
+      await page.waitForTimeout(500)
+      await shot(side > 0 ? 'uphill' : 'downhill')
+    }
   }
   assert.equal(roarLoads, 1)
   assert.deepEqual(errors, [])

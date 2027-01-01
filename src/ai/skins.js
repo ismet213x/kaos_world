@@ -1,3 +1,4 @@
+import { streetBind, tornBind, streetWeights, freeSleeve, armIslands } from './streetSkin.js'
 import { bloodBind, bloodGeometry } from './blood.js'
 import { prepareCells, closeSockets, remaining, missingMask, freezeSection } from './sections.js'
 import * as T from 'three'
@@ -44,61 +45,6 @@ function extract(scene, id, scale) {
   }
   return { points, joints, index }
 }
-// The unrigged model is already mid-stride, with arms extended. Landmarks
-// measured on that export, in metres, not a T-pose guessed from the box.
-function human(scale) {
-  const points = [
-    [0.1, 0.88, 0.085],
-    [0.102, 0.967, 0.085],
-    [0.122, 1.173, 0.13],
-    [0.13, 1.36, 0.2],
-    [0.13, 1.397, 0.264],
-    [0.318, 1.333, 0.148],
-    [0.336, 1.315, 0.414],
-    [0.267, 1.347, 0.676],
-    [0.19, 0.838, 0.125],
-    [0.294, 0.48, 0.34],
-    [0.345, 0.111, 0.46],
-    [-0.071, 1.34, 0.112],
-    [-0.068, 1.33, 0.357],
-    [0.001, 1.286, 0.549],
-    [0.01, 0.838, 0.036],
-    [-0.036, 0.478, 0.043],
-    [-0.112, 0.114, -0.165],
-  ]
-  return { points: points.map((v) => new V(...v).multiplyScalar(scale)) }
-}
-function weights(m, x, y, z) {
-  const left = x > 0.138,
-    k = left ? 5 : 11,
-    l = k + 3
-  // Keep mandible, ears and skull rigid. Only the back of the collar
-  // descends into the neck. Height alone puts the chin on the wrong joint.
-  if (m === 'head') return [3, 4, Math.max(smooth((y - 1.262) / 0.107), smooth((z - 0.173) / 0.074))]
-  if (m === 'boots') return [l + 2, l + 2, 0]
-  if (m === 'pants') {
-    const side = x + 0.35 * (z - 0.11) > 0.102 ? 8 : 14
-    if (y > 0.57) {
-      const inside = 1 - smooth((Math.abs(x + 0.35 * (z - 0.11) - 0.102) - 0.038) / 0.134)
-      return [side, 0, smooth((y - 0.691 + inside * 0.117) / 0.18)]
-    }
-    if (y < 0.235) return [side + 2, side + 1, smooth((y - 0.152) / 0.088)]
-    return [side + 1, side, smooth((y - 0.38) / 0.193)]
-  }
-  const wrist = left ? 0.676 : 0.554
-  if (m === 'hands' || z > 0.51) return [k + 1, k + 2, smooth((z - wrist + 0.049) / 0.069)]
-  // The extended sleeves pass beside the chest at the same depth.
-  // Gate each sleeve by its own armhole, never by depth alone.
-  if (z > 0.303 || (z > 0.271 && y > 1.24 && (x < 0.012 || x > 0.25)))
-    return [k, k + 1, smooth((z - (left ? 0.338 : 0.286)) / 0.148)]
-  const side = Math.abs(x - 0.126)
-  const arm = smooth((side - 0.104) / 0.096) * smooth((y - 1.205) / 0.099)
-  if (arm > 0) return [2, k, arm]
-  if (y < 1.055) return [0, 1, smooth((y - 0.929) / 0.125)]
-  if (y < 1.254) return [1, 2, smooth((y - 1.055) / 0.199)]
-  return [2, 3, smooth((y - 1.294) / 0.139) * (1 - smooth((side - 0.066) / 0.055))]
-}
-
 // Diffuse weights along connected triangles, welding UV seam duplicates.
 // Spatial nearest-neighbour blending would bind touching hands to clothing.
 function relax(g, ix, w, passes) {
@@ -241,14 +187,16 @@ export function prepareSkin(id, { scene, animations }) {
   scene.updateMatrixWorld(true)
   const bounds = new T.Box3().setFromObject(scene, true)
   const blood = id === 'blood'
+  const torn = id === 'severed',
+    street = torn || id === 'human'
   const palette = blood ? [...keys, 'jaw'] : keys
   const scale = blood
     ? 1.61
-    : (id === 'human' ? 1.706 : id === 'spitter' ? 1.84 : 1.75) / (bounds.max.y - bounds.min.y)
+    : (torn ? 1.74 : street ? 1.65 : id === 'spitter' ? 1.84 : 1.75) / (bounds.max.y - bounds.min.y)
   const data = blood
     ? { points: bloodBind.map((v) => new V(...v).multiplyScalar(scale)) }
-    : id === 'human'
-      ? human(scale)
+    : street
+      ? { points: (torn ? tornBind : streetBind).map((v) => new V(...v).multiplyScalar(scale)) }
       : extract(scene, id, scale)
   const basis = axes(data.points)
   if (blood) {
@@ -257,13 +205,17 @@ export function prepareSkin(id, { scene, animations }) {
     basis[7].setFromAxisAngle(new V(1, 0, 0), -0.21)
     basis[13].setFromAxisAngle(new V(1, 0, 0), -0.18)
     basis[17].identity()
+  } else if (street) {
+    const right = new V(1, 0, 0)
+    if (torn) {
+      basis[10].setFromAxisAngle(new V(0, 1, 0), 1.03)
+      basis[16].setFromAxisAngle(new V(0, 1, 0), -0.22)
+    } else {
+      basis[4].setFromAxisAngle(new V(0, 0, 1), -0.38)
+      basis[10].setFromAxisAngle(new V(0, 1, 0), -0.065)
+      basis[16].setFromAxisAngle(right, 0.46)
+    }
   } else for (const j of [10, 16]) data.points[j].y = bounds.min.y * scale + 0.076
-
-  if (id === 'human') {
-    // Both boots point out in the photographed stride.
-    basis[10].setFromAxisAngle(new V(0, 1, 0), 0.31)
-    basis[16].setFromAxisAngle(new V(0, 1, 0), 0.05)
-  }
   const inverses = data.points.map((p, i) => new M().compose(p, basis[i], unit).invert())
   const template = new T.Group(),
     bones = palette.map((k) => {
@@ -276,8 +228,10 @@ export function prepareSkin(id, { scene, animations }) {
   const variants = new Map()
   scene.traverse((o) => {
     if (!o.isMesh) return
-    const g = blood ? o.geometry : o.geometry.clone().applyMatrix4(o.matrixWorld),
-      p = g.attributes.position
+    const g = blood ? o.geometry : o.geometry.clone().applyMatrix4(o.matrixWorld)
+    if (id === 'human') freeSleeve(g)
+    const p = g.attributes.position
+    const arms = id === 'human' ? armIslands(g) : null
     const ix = blood ? g.attributes.skinIndex.array : new Uint16Array(4 * p.count),
       w = blood ? g.attributes.skinWeight.array : new Float32Array(4 * p.count)
     const remap = o.skeleton?.bones.map(data.index)
@@ -298,21 +252,33 @@ export function prepareSkin(id, { scene, animations }) {
             w[i * 4 + j] = g.attributes.skinWeight.getComponent(i, j)
           }
         else {
-          const [a, b, f] = weights(o.material.name, p.getX(i), p.getY(i), p.getZ(i))
+          const [a, b, f] = streetWeights(torn, p.getX(i), p.getY(i), p.getZ(i), arms?.[i])
           ix[i * 4] = a
           ix[i * 4 + 1] = b
           w[i * 4] = 1 - f
           w[i * 4 + 1] = f
         }
       }
-    if (remap || ['tors', 'pants'].includes(o.material.name)) relax(g, ix, w, remap ? 4 : 3)
+    if (remap || street) relax(g, ix, w, remap ? 4 : 5)
+    if (street) {
+      // The new scans use a single atlas. Apply the patrol uniform tint
+      // only on cloth, keeping the face, hands and exposed arms natural.
+      const tint = new T.Color(0x5872a1)
+      const colors = new T.BufferAttribute(new Uint8Array(3 * p.count), 3, true)
+      for (let j = 0; j < p.count; j++) {
+        const bone = ix[j * 4]
+        if ([3, 4, 6, 7, 12, 13].includes(bone)) colors.setXYZ(j, 1, 1, 1)
+        else colors.setXYZ(j, tint.r, tint.g, tint.b)
+      }
+      g.setAttribute('color', colors)
+    }
     g.scale(scale, scale, scale)
     g.setAttribute('skinIndex', new T.Uint16BufferAttribute(ix, 4))
     g.setAttribute('skinWeight', new T.Float32BufferAttribute(w, 4))
     const mesh = new T.SkinnedMesh(g, o.material)
     mesh.bind(skeleton, new M())
     mesh.normalizeSkinWeights()
-    if (blood) prepareCells(g, skeleton)
+    if (blood || id === 'human') prepareCells(g, skeleton)
     mesh.frustumCulled = false
     mesh.receiveShadow = true
     template.add(mesh)
@@ -321,8 +287,9 @@ export function prepareSkin(id, { scene, animations }) {
         o.material,
         [0xfff4e7, 0xc4b9ac, 0xa6b5ab, 0xd3aca0, 0xffffff].map((t, i) => {
           const mat = o.material.clone()
-          const cloth = ['tors', 'pants'].includes(mat.name)
-          mat.color.multiply(new T.Color(i === 4 && cloth ? 0x5373a9 : t))
+          mat.vertexColors = street && i === 4
+          if (street) mat.side = T.DoubleSide
+          mat.color.multiply(new T.Color(t))
           // The blend export disables depth writing even on the body.
           if (id === 'spitter') {
             mat.transparent = false
@@ -340,7 +307,13 @@ export function prepareSkin(id, { scene, animations }) {
       )
   })
   const clips = animations.length ? retarget(scene, animations[0], data.joints, basis) : null
-  skins[id] = { template, clips, variants, hull: supportHull(template, inverses, palette), pool: [] }
+  skins[id] = {
+    template,
+    clips,
+    variants,
+    hull: torn ? {} : supportHull(template, inverses, palette),
+    pool: [],
+  }
 }
 
 function createPlayer(source) {
@@ -414,17 +387,31 @@ function variantIndex(a) {
 }
 export function detachSkin(a, zone, node, parent, distal) {
   const r = a.rig,
-    s = skins[r.model] ?? skins.human
+    donor = r.model === 'human' && zone !== 'head' && skins.severed,
+    s = donor || skins[r.model] || skins.human
   if (!s) return
+  const mirror = donor && zone === 'rightArm'
+  const first = parent.children.length
   const local = node.matrixWorld.clone().invert()
+  if (mirror) {
+    local.premultiply(new M().makeScale(-1, 1, 1))
+    zone = 'leftArm'
+  }
   let diameter = 0
   const variant = variantIndex(a)
   for (const mesh of s.template.children) {
     if (!mesh.isSkinnedMesh) continue
-    for (const b of mesh.skeleton.bones) b.matrixWorld.copy(r.bones[b.name].matrixWorld)
+    for (const b of mesh.skeleton.bones) {
+      const name = mirror ? b.name.replace(/^left/, 'right') : b.name
+      b.matrixWorld.copy(r.bones[name].matrixWorld)
+      if (mirror) b.matrixWorld.scale(new V(-1, 1, 1))
+    }
     const width = freezeSection(mesh, s.variants.get(mesh.material)[variant], zone, local, parent, distal)
     diameter = Math.max(diameter, width || 0)
   }
+  // FX submits meshes that are direct children of the detached joint.
+  // Mirror only the frozen sleeve and its lining, never the stump controls.
+  if (mirror) for (let j = first; j < parent.children.length; j++) parent.children[j].scale.x = -1
   return diameter
 }
 
@@ -440,6 +427,10 @@ export class SkinPool {
     const group = new T.Group(),
       textures = new Set()
     for (const s of Object.values(skins)) {
+      if (s === skins.severed) {
+        for (const material of s.variants.keys()) if (material.map) textures.add(material.map)
+        continue
+      }
       const v = acquire(s)
       for (const o of v.parts) {
         o.material = s.variants.get(o.material)[0]

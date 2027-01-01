@@ -9,40 +9,42 @@ export const resistsGrab = (actor) => actor.type === 'blood' && actor.health > b
 // Time values include hit-stop. The tip depth is measured along the penetration axis.
 const catches = {
   machete: {
-    quick: { stop: 0.036, pull: 0.098, end: 0.164, limit: 0.28, depth: 0.088 },
-    full: { stop: 0.066, pull: 0.242, end: 0.352, limit: 0.55, depth: 0.202 },
+    quick: { stop: 0.052, pull: 0.113, end: 0.181, limit: 0.28, depth: 0.102 },
+    full: { stop: 0.084, pull: 0.236, end: 0.354, limit: 0.55, depth: 0.224 },
   },
   mace: {
-    quick: { stop: 0.054, pull: 0.139, end: 0.212, limit: 0.3, depth: 0.019 },
-    full: { stop: 0.091, pull: 0.285, end: 0.397, limit: 0.45, depth: 0.039 },
+    quick: { stop: 0.073, pull: 0.151, end: 0.228, limit: 0.3, depth: 0.026 },
+    full: { stop: 0.096, pull: 0.262, end: 0.382, limit: 0.45, depth: 0.046 },
   },
 }
 export function impactProfile(w, zone, lethal, combo = w.index ?? 0) {
   const fist = w.id === 'fists',
     mace = w.id === 'mace'
-  const heavy = w.heavy || combo === 2
+  const heavy = w.heavy || w.finisher || (!w.beast && combo === 2)
   const head = zone === 'head'
   const full = heavy || (lethal && (head || mace))
   const embed = catches[w.id]?.[full ? 'full' : 'quick']
   const lodge =
     embed && (head || (full && (zone === 'gut' || zone === 'torso' || zone.endsWith('Arm') || mace)))
-  const stop = fist
-    ? lethal
-      ? 0.077
-      : w.beast
-        ? 0.058
-        : heavy
-          ? 0.039
-          : combo === 0
-            ? 0.026
-            : 0.032
-    : lodge
-      ? embed.stop
-      : mace
-        ? 0.062
-        : w.id === 'machete'
-          ? 0.03
-          : w.stop
+  const power = w.impact?.power ?? 0.7
+  const stop =
+    (lethal && (heavy || head)) || w.finisher
+      ? mace
+        ? 0.102
+        : 0.082
+      : fist
+        ? w.beast
+          ? 0.04 + 0.017 * power
+          : heavy
+            ? 0.039
+            : 0.025 + 0.009 * power
+        : lodge
+          ? embed.stop
+          : mace
+            ? 0.065 + 0.019 * power
+            : w.id === 'machete'
+              ? 0.045 + 0.018 * power
+              : w.stop
   return {
     stop,
     full,
@@ -51,52 +53,22 @@ export function impactProfile(w, zone, lethal, combo = w.index ?? 0) {
     type: w.id === 'machete' ? 'slash' : mace ? 'puncture' : 'bruise',
     depth: fist ? (w.beast ? 0.124 : heavy ? 0.097 : 0.074) : 0,
     rebound: head ? 0.039 : 0.024,
-    power: w.beast ? 1 : mace ? 0.94 : heavy ? 0.83 : fist ? 0.56 : 0.67,
+    power,
     sound: w.grab ? 'tear' : mace ? 'ironCrack' : head ? 'critical' : fist ? 'bodyThud' : 'slice',
   }
 }
 
-// Detection always uses the sight ray. Transfer momentum along the actual arc.
+// Knuckle path is specified relative to the sight line, including vertical
+// beats. Weapons use the tangent at their contact marker.
 export function impactDirection(ray, w, combo) {
-  const side = combo % 2 ? -1 : 1
   const right = new V(-ray.z, 0, ray.x).normalize()
-  if (w.id === 'machete') {
-    const impulse = ray.clone().addScaledVector(right, -side * (combo === 2 ? 1.65 : 1.24))
-    impulse.y -= side * (combo === 2 ? 0.055 : 0.17)
-    return impulse.normalize()
-  }
-  const fist = w.id === 'fists',
-    hook = fist && (w.beast ? combo === 0 : combo >= 2)
-  const cross = fist && !hook
-  const lateral = fist
-    ? hook
-      ? 1.17
-      : combo === 2
-        ? 0.34
-        : combo === 3
-          ? 0.15
-          : 0.14
-    : combo === 2
-      ? 0.17
-      : w.id === 'mace'
-        ? 1.32
-        : 0.89
-  const d = ray.clone().addScaledVector(right, (fist ? side : -side) * lateral)
-  d.y +=
-    cross && w.beast
-      ? combo === 2
-        ? 0.86
-        : combo === 3
-          ? -0.75
-          : 0
-      : hook
-        ? 0.16
-        : fist
-          ? 0
-          : combo === 2
-            ? -0.61
-            : -0.23 * side
-  return d.normalize()
+  const up = new V().crossVectors(right, ray)
+  const side = combo % 2 ? -1 : 1
+  const lateral = w.beast
+    ? ([0.095, -0.16, 1.75, -1.88, 0.21, -0.26][combo] ?? 0)
+    : side * (combo >= 2 ? 1.17 : 0.14)
+  const rise = w.beast ? ([0.012, 0.022, 0.13, -0.08, 1.22, -1.4][combo] ?? 0) : combo >= 2 ? 0.16 : 0
+  return ray.clone().addScaledVector(right, lateral).addScaledVector(up, rise).normalize()
 }
 
 export function punchReach(a) {
